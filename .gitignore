@@ -30,8 +30,8 @@ frontend/coverage/
 *.tsbuildinfo
 
 # ─── Data & artifacts (real results only — never commit fabricated data) ──
-data/
-artifacts/
+/data/
+/artifacts/
 experiments/results/*
 !experiments/results/.gitkeep
 ml/checkpoints/*
