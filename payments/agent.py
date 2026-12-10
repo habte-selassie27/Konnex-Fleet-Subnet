@@ -41,10 +41,14 @@ _EVENT_TO_SERVICE: dict[EventType, ServiceType] = {
     EventType.FUELING_REQUIRED: ServiceType.FUELING,
     EventType.MAINTENANCE_REQUIRED: ServiceType.MAINTENANCE,
     EventType.INSPECTION_DUE: ServiceType.INSPECTION,
+    EventType.TASK_COMPLETED: ServiceType.TASK_REWARD,
 }
 
 # Above this battery level the agent takes no action for charging events.
 _NO_ACTION_BATTERY = 0.30
+
+# Reward paid per completed task (USDC).
+TASK_REWARD_USDC = 5.00
 
 
 class FleetPaymentAgent:
@@ -58,6 +62,48 @@ class FleetPaymentAgent:
         """Observe a fleet event and return the agent's economic decision."""
         service = _EVENT_TO_SERVICE[event.event_type]
         providers = self._registry.by_service(service)
+
+        # Task completion rewards are unconditional — no battery threshold.
+        if event.event_type == EventType.TASK_COMPLETED:
+            if not providers:
+                return AgentDecision(
+                    fleet_id=self._fleet_id,
+                    vehicle_id=event.vehicle_id,
+                    service=service,
+                    quotes=(),
+                    selected_provider_id="",
+                    amount_usdc=0.0,
+                    rationale="No reward providers available for task completion — no action taken.",
+                    no_action=True,
+                    event_type=event.event_type,
+                    battery_pct=event.battery_pct,
+                    note=event.note,
+                )
+            urgency = 1.0
+            quotes = [
+                ProviderQuote(provider=provider, score=round(self._score(provider, urgency), 2))
+                for provider in providers
+            ]
+            quotes.sort(key=lambda quote: quote.score)
+            selected = quotes[0]
+            amount = TASK_REWARD_USDC
+            rationale = (
+                f"Task completed by {event.vehicle_id}. "
+                f"Reward {amount:.2f} USDC to {selected.provider.name} "
+                f"(utility score {selected.score:.2f})."
+            )
+            return AgentDecision(
+                fleet_id=self._fleet_id,
+                vehicle_id=event.vehicle_id,
+                service=service,
+                quotes=tuple(quotes),
+                selected_provider_id=selected.provider.provider_id,
+                amount_usdc=round(amount, 2),
+                rationale=rationale,
+                event_type=event.event_type,
+                battery_pct=event.battery_pct,
+                note=event.note,
+            )
 
         if (
             event.event_type == EventType.CHARGING_REQUIRED

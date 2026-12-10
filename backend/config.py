@@ -39,10 +39,11 @@ class Settings(BaseSettings):
     konnex_endpoint: str = ""
     konnex_api_key: str = ""
     # Agentic payment layer (Arc + Circle USDC) — see docs/payments.md
-    # Provider mode: "mock" (default, in-process USDC/Arc simulation labeled
-    # MOCK/DEMO) | "real" (Circle Wallets REST + Arc JSON-RPC — implemented,
-    # requires credentials) | "disabled" (payment API refuses to start)
-    payment_provider: str = "mock"
+    # Provider mode: "mock" (in-process USDC/Arc simulation labeled MOCK/DEMO)
+    # | "real" (Circle Wallets REST + Arc JSON-RPC — real USDC on Arc testnet)
+    # | "disabled" (payment API refuses to start)
+    # Default is "real": no mock USDC. Requires Circle + Arc credentials.
+    payment_provider: str = "real"
     payment_currency: str = "USDC"
     payment_fleet_id: str = "FLEET-017"
     payment_daily_budget_usdc: float = 500.0
@@ -54,7 +55,7 @@ class Settings(BaseSettings):
     # deployment must name the wallet that receives the USDC.
     payment_destination_address: str = ""
     # Live fleet -> payment bridge: turns real mission telemetry (low battery,
-    # failed robot) into agent decisions + persisted transactions.
+    # failed robot, task completion) into agent decisions + persisted transactions.
     payment_live_bridge: bool = True
     payment_low_battery_threshold: float = 0.20  # matches FailureDetector warning tier
     payment_bridge_interval_s: float = 2.0
@@ -66,7 +67,8 @@ class Settings(BaseSettings):
     circle_wallet_config_id: str = ""
     # Arc settlement (required for PAYMENT_PROVIDER=real) — see docs/payments.md
     # Chain ids: 5042 (mainnet) / 5042002 (testnet); explorer derived if empty.
-    arc_rpc_url: str = ""
-    arc_chain_id: str = ""
+    # Default: Arc testnet.
+    arc_rpc_url: str = "https://rpc.testnet.arc.io"
+    arc_chain_id: str = "5042002"
     arc_contract_address: str = ""
-    arc_explorer_url: str = ""
+    arc_explorer_url: str = "https://explorer.testnet.arc.io"

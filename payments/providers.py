@@ -19,6 +19,8 @@ import hashlib
 from payments.models import Provider, ServiceType
 
 # service -> tuple of (provider_id, name, price_usdc, distance_km, rating)
+# price_usdc here is what the agent PAYS the provider (e.g., charging station fee).
+# For TASK_REWARD, price_usdc is the reward paid TO the robot operator.
 _CATALOG: dict[ServiceType, tuple[tuple[str, str, float, float, float], ...]] = {
     ServiceType.CHARGING: (
         ("prov_charge_a", "VoltCharge", 18.00, 3.0, 4.8),
@@ -39,6 +41,13 @@ _CATALOG: dict[ServiceType, tuple[tuple[str, str, float, float, float], ...]] = 
         ("prov_insp_a", "SafeCheck", 45.00, 1.5, 4.7),
         ("prov_insp_b", "InspectNow", 38.00, 4.0, 4.3),
         ("prov_insp_c", "CertiScan", 52.00, 2.5, 4.8),
+    ),
+    ServiceType.TASK_REWARD: (
+        ("reward_robot_0", "Robot Operator 0", 5.00, 0.0, 5.0),
+        ("reward_robot_1", "Robot Operator 1", 5.00, 0.0, 5.0),
+        ("reward_robot_2", "Robot Operator 2", 5.00, 0.0, 5.0),
+        ("reward_robot_3", "Robot Operator 3", 5.00, 0.0, 5.0),
+        ("reward_robot_4", "Robot Operator 4", 5.00, 0.0, 5.0),
     ),
 }
 

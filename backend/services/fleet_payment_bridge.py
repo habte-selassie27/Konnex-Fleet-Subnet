@@ -29,8 +29,9 @@ from backend.config import Settings
 from backend.services.fleet_service import FleetAppState
 from validator.scoring.engine import MissionResult, PoPWScoringEngine
 from backend.services.payment_service import PaymentAppState
-from payments.models import EventType, FleetEvent, PaymentRequest
+from payments.models import EventType, FleetEvent, PaymentRequest, ServiceType
 from robotics.models.robot_state import NavState, RobotState
+from robotics.models.task import TaskStatus
 
 logger = structlog.get_logger(__name__)
 
@@ -51,6 +52,7 @@ class FleetPaymentBridge:
         self._armed: dict[str, EventType] = {}
         self._mission_id: str | None = None
         self._mission_recorded: bool = False
+        self._paid_task_ids: set[str] = set()
         self._scorer = PoPWScoringEngine()
 
     # ─── Lifecycle ───────────────────────────────────────────────────────
@@ -109,8 +111,20 @@ class FleetPaymentBridge:
             # New mission: previous arming no longer applies.
             self._mission_id = state.mission_id
             self._armed.clear()
+            self._paid_task_ids.clear()
             self._mission_recorded = False
 
+        # ─── Task completion rewards ──────────────────────────────────────
+        for task in state.active_tasks:
+            if (
+                task.status == TaskStatus.COMPLETED
+                and task.assigned_robot_id
+                and task.id not in self._paid_task_ids
+            ):
+                self._paid_task_ids.add(task.id)
+                await self._handle_task_completion(task)
+
+        # ─── Low battery / failure service payments ───────────────────────
         for robot in state.robots:
             event_type = self._classify(robot)
             if event_type is None:
@@ -285,6 +299,69 @@ class FleetPaymentBridge:
             "payment_bridge_paid",
             robot_id=robot.id,
             event_type=event_type.value,
+            provider=transaction.provider_name,
+            amount_usdc=transaction.amount_usdc,
+            tx_hash=transaction.tx_hash,
+            settlement=transaction.settlement_status,
+            is_mock=transaction.is_mock,
+        )
+
+    # ─── Task completion reward ───────────────────────────────────────────
+
+    async def _handle_task_completion(self, task) -> None:
+        """Quote -> policy-authorize -> execute a task completion reward.
+
+        The fleet agent pays the robot operator (reward provider) USDC for
+        each completed task, using the same quote -> authorize -> execute
+        flow as service payments.
+        """
+        robot_id = task.assigned_robot_id or "unknown"
+        event = FleetEvent(
+            vehicle_id=robot_id,
+            event_type=EventType.TASK_COMPLETED,
+            battery_pct=1.0,
+            note=f"Task {task.id} completed by {robot_id}",
+        )
+        decision = self._payments.core.quote(event)
+        if decision.no_action or decision.selected is None:
+            logger.info(
+                "payment_bridge_task_reward_no_action",
+                task_id=task.id,
+                robot_id=robot_id,
+                rationale=decision.rationale,
+            )
+            return
+
+        intent, policy = self._payments.core.authorize(
+            PaymentRequest(
+                fleet_id=self._settings.payment_fleet_id,
+                vehicle_id=decision.vehicle_id,
+                provider_id=decision.selected_provider_id,
+                service=decision.service,
+                amount_usdc=decision.amount_usdc,
+                reason=(
+                    f"Task reward for {robot_id} completing task {task.id} "
+                    f"({decision.service.value})"
+                ),
+                max_allowed_usdc=self._settings.payment_max_tx_usdc,
+                decision_rationale=decision.rationale,
+            )
+        )
+        if not policy.approved:
+            logger.warning(
+                "payment_bridge_task_reward_rejected",
+                task_id=task.id,
+                robot_id=robot_id,
+                amount_usdc=decision.amount_usdc,
+                reasons=policy.reasons,
+            )
+            return
+
+        transaction = await self._payments.execute(intent.id)
+        logger.info(
+            "payment_bridge_task_reward_paid",
+            task_id=task.id,
+            robot_id=robot_id,
             provider=transaction.provider_name,
             amount_usdc=transaction.amount_usdc,
             tx_hash=transaction.tx_hash,

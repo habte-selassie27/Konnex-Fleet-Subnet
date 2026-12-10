@@ -1,7 +1,6 @@
 import { Dices, Loader2, Play } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import { api } from '../../services/api'
 import { calculatePopw } from '../../data/popw'
 import { simMissionFromSnapshot } from '../../data/simMission'
 import {
@@ -38,7 +37,6 @@ export function PolicyRunner() {
   const [seed, setSeed] = useState<string>(() => String(randomSeed()))
   const [started, setStarted] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [missionId, setMissionId] = useState<string | null>(null)
 
   const runState = useSimulationProvider((s) => s.runState)
   const start = useSimulationProvider((s) => s.start)
@@ -72,7 +70,7 @@ export function PolicyRunner() {
     return { view, popw }
   }, [started, snapshot, runState])
 
-  const handleRun = async () => {
+  const handleRun = () => {
     const resolvedSeed = Number.parseInt(seed.trim(), 10)
     if (!Number.isFinite(resolvedSeed)) {
       setError('Enter a valid integer seed')
@@ -80,50 +78,10 @@ export function PolicyRunner() {
     }
     setError(null)
     setStarted(true)
-    setMissionId(null)
 
-    // Run the sim locally — this is THE mission. Everything else reads from it.
+    // Run the sim locally — this is THE mission. The mission rail, PoPW panel
+    // and benchmark row all read from this one run's snapshot.
     start({ itemCount: taskCount, seed: resolvedSeed, policy })
-
-    // Poll until the sim finishes by reading fresh state from the store
-    for (let i = 0; i < 240; i++) {
-      await new Promise((r) => setTimeout(r, 500))
-      if (useSimulationProvider.getState().runState === 'finished') break
-    }
-
-    if (useSimulationProvider.getState().runState !== 'finished') {
-      setError('Simulation did not finish in time')
-      setStarted(false)
-      return
-    }
-
-    const engine = useSimulationProvider.getState().engine
-    if (!engine) {
-      setError('No simulation engine available')
-      setStarted(false)
-      return
-    }
-
-    const currentSnapshot = engine.snapshot()
-    if (!currentSnapshot) {
-      setError('No simulation snapshot available')
-      setStarted(false)
-      return
-    }
-
-
-    try {
-      const created = await api.createMission({
-        robot_count: ROBOT_COUNT,
-        task_count: taskCount,
-        seed: Number(seed),
-        policy,
-        time_limit_s: 600,
-      })
-      setMissionId(created.id)
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Mission creation failed')
-    }
   }
 
   return (
@@ -253,9 +211,7 @@ export function PolicyRunner() {
         <div className="mt-3 rounded-md border border-line/60 bg-surface p-3">
           <div className="flex items-center justify-between gap-2 mb-1">
             <span className="text-[10px] font-medium text-subtle">Mission</span>
-            <span className="font-mono text-xs text-fg">
-              {missionId ?? mission.view.mission_id}
-            </span>
+            <span className="font-mono text-xs text-fg">{mission.view.mission_id}</span>
           </div>
           <table className="w-full text-xs">
             <tbody>

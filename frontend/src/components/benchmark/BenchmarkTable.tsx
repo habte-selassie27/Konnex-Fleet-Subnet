@@ -7,6 +7,7 @@
 import { BarChart3 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
+import { isMissionRun } from '../../data/missionRuns'
 import { api } from '../../services/api'
 import type { BenchmarkResult } from '../../types'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
@@ -46,7 +47,7 @@ function metaLine(row: BenchmarkResult): string {
   const segments: string[] = [row.experiment_id]
   if (row.harness) segments.push(row.harness)
   if (row.robot_count) segments.push(`${row.robot_count} robots`)
-  if (row.n_runs) segments.push(`${row.n_runs} runs`)
+  if (row.n_runs) segments.push(row.n_runs === 1 ? '1 run' : `${row.n_runs} runs`)
   return segments.join(' · ')
 }
 
@@ -104,7 +105,7 @@ export function BenchmarkTable() {
         className="ml-auto rounded-md border border-line/60 px-2 py-0.5 text-[10px] font-medium text-muted hover:text-fg"
         aria-pressed={liveOnly}
       >
-        {liveOnly ? 'Live only' : 'All runs'}
+        {liveOnly ? 'Mission runs' : 'All runs'}
       </button>
 
       {state.kind === 'loading' && (
@@ -126,7 +127,7 @@ export function BenchmarkTable() {
 
       {state.kind === 'data' && (() => {
         const displayed = liveOnly
-          ? state.rows.filter((r) => r.harness === 'live_mission')
+          ? state.rows.filter((r) => isMissionRun(r.harness))
           : state.rows
         return (
         <>

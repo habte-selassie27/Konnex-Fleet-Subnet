@@ -16,8 +16,11 @@
 // --------------
 // Crates spawn on free floor cells. An idle cart is auctioned the nearest crate,
 // drives an adjacent approach cell, aligns its forks, lifts the crate (it becomes
-// a child of the cart's gripper anchor in the scene graph), carries it to the
-// storage bin, and places it into an exact (col, row, layer) stack slot.
+// a child of the cart's gripper anchor in the scene graph), carries it to its own
+// berth beside one wall of the storage bin, and places it into an exact
+// (col, row, layer) stack slot. Every cart owns a berth on a different wall
+// (north / east / south / west), so the fleet deposits from four directions
+// rather than queueing nose-to-tail on a single aisle row.
 //
 // All geometry constants here are shared with the R3F meshes so the visual
 // placement and the engine state can never disagree.
@@ -93,22 +96,48 @@ export function randomItemCount(rand: () => number = Math.random): number {
 }
 
 /**
- * Minimum gap between cart start positions. Carts are 1.2 m wide and the engine
- * flags a proximity stop under 1.4 m, so a run must never begin tighter than this.
+ * Minimum gap between cart start positions and between deposit berths. Carts are
+ * 1.2 m wide and the engine flags a proximity stop under 1.4 m, so nothing in the
+ * fleet layout may be closer than this.
  */
 export const MIN_CART_SEPARATION_M = 2.2
 
 /**
- * Where the fleet parks once the bin is full: a few metres back from the bin so
+ * Where the fleet parks once the bin is full: a few metres out from the bin so
  * the finished stacks stay readable and every cart is visible on its own spot
  * instead of all five ending nose-to-tail against the deposit frontage.
  */
 export const PARK_MIN_DEPOT_M = 3.4
 export const PARK_MAX_DEPOT_M = 7.0
-/** One parking spot per cart in the fleet. */
-export const PARK_SLOTS = 5
 /** Seconds the fleet gets to reach its parking spot before the run is called done. */
 export const PARK_SETTLE_TIMEOUT_S = 12
+
+/**
+ * How far a cart backs out of its berth once the run ends, in cells.
+ *
+ * Each cart leaves along its own wall, so the fleet opens out like a flower
+ * instead of converging into one rank: a cart on the north side never drives
+ * across the west cart's bow, and the cart that used to be handed the far-east
+ * spot can no longer plough through the line of carts that just parked.
+ *
+ * The south side has no room straight back — the bin stands 2 m off the south
+ * wall — so that cart steps east along the open lane under the bin instead.
+ */
+const PARK_STEPS: Record<BerthSide, { dx: number; dz: number }> = {
+  north: { dx: 0, dz: -2 },
+  east: { dx: 2, dz: 0 },
+  south: { dx: 3, dz: 0 },
+  west: { dx: -2, dz: 0 },
+}
+
+/** Where the cart on `berth` ends the run: straight out from its own wall. */
+export function parkSpotForBerth(berth: DepositBerth): GridPoint {
+  const step = PARK_STEPS[berth.side]
+  return {
+    x: Math.max(0, Math.min(W - 1, berth.cell.x + step.dx)),
+    z: Math.max(0, Math.min(D - 1, berth.cell.z + step.dz)),
+  }
+}
 
 /**
  * PoPW energy unit: 1 u = 1 % of one cart battery. A full cart therefore holds
@@ -118,10 +147,18 @@ export const PARK_SETTLE_TIMEOUT_S = 12
  */
 export const CART_BATTERY_UNITS = 100
 
-export const DEPOT_CENTER = { x: 14, z: -13 }
+export const DEPOT_CENTER = { x: 14, z: -11 }
 
-// Grid row immediately in front of the bin (bin front face sits at z ≈ -11.9).
-export const APPROACH_ROW = 25
+/**
+ * Grid footprint of the solid bin body (inclusive cell bounds).
+ *
+ * The bin is a 2.2 m box; its blocked footprint is deliberately 4 × 4 cells so a
+ * cart never clips a wall while turning beside it. The body sits 2 m off the
+ * south wall (z = -11, not the old -13) and that gap is what opens the fourth
+ * side: carts can berth north, east, south and west of the bin instead of all
+ * queueing on the one aisle row in front of it.
+ */
+export const DEPOT_CELLS = { x0: 32, x1: 35, z0: 24, z1: 27 } as const
 
 // Cart fork-carriage travel. `liftY` is the height of the fork tines above the
 // floor, shared verbatim with the R3F cart so mesh and state agree.
@@ -175,6 +212,37 @@ export function distance(a: { x: number; z: number }, b: { x: number; z: number 
   return Math.sqrt(dx * dx + dz * dz)
 }
 
+// ─── Deposit berths ────────────────────────────────────────────────────────────
+
+export type BerthSide = 'north' | 'east' | 'south' | 'west'
+
+export interface DepositBerth {
+  side: BerthSide
+  cell: GridPoint
+}
+
+/**
+ * One deposit station per cart, on all four walls of the bin.
+ *
+ * Every cart used to drive the same aisle row in front of the bin and stop on
+ * the aisle cell nearest its reserved bay, so the fleet funnelled into four
+ * cells a metre apart: carts arrived nose-to-tail, the proximity guard counted
+ * those pile-ups as collisions, and every crate went in from the same direction.
+ *
+ * These stations sit on the north, east, south and west faces, one cart each,
+ * and every pair is at least MIN_CART_SEPARATION_M apart — so no two carts ever
+ * deliver from the same direction or wait behind each other to deposit. A cart
+ * keeps its station for the whole run, which also makes the approach predictable
+ * from the seed instead of depending on which bay it happens to reserve.
+ */
+export const DEPOSIT_BERTHS: readonly DepositBerth[] = [
+  { side: 'north', cell: { x: 33, z: 23 } },
+  { side: 'east', cell: { x: 36, z: 25 } },
+  { side: 'south', cell: { x: 34, z: 28 } },
+  { side: 'west', cell: { x: 31, z: 24 } },
+  { side: 'west', cell: { x: 31, z: 27 } },
+]
+
 /**
  * Paths are found on the grid (cell indices) but followed in world metres.
  * Every assignment must go through this conversion — mixing the two spaces was
@@ -210,7 +278,12 @@ export const SHELF_DEFS: readonly ShelfDef[] = [
 ]
 
 export function isDepotCell(c: number, r: number): boolean {
-  return c >= 32 && c < 36 && r >= 26 && r < 30
+  return (
+    c >= DEPOT_CELLS.x0 &&
+    c <= DEPOT_CELLS.x1 &&
+    r >= DEPOT_CELLS.z0 &&
+    r <= DEPOT_CELLS.z1
+  )
 }
 
 export function isStagingCell(c: number, r: number): boolean {
@@ -228,10 +301,10 @@ for (const s of SHELF_DEFS) {
   }
 }
 
-// The bin body is solid: carts must stop in the aisle (APPROACH_ROW) in front of
-// it rather than drive through the walls.
-for (let r = 26; r < 30; r += 1) {
-  for (let c = 32; c < 36; c += 1) {
+// The bin body is solid: carts stop on a berth beside a wall rather than drive
+// through it.
+for (let r = DEPOT_CELLS.z0; r <= DEPOT_CELLS.z1; r += 1) {
+  for (let c = DEPOT_CELLS.x0; c <= DEPOT_CELLS.x1; c += 1) {
     blocks[r][c] = true
   }
 }
@@ -358,6 +431,8 @@ export interface RobotSim {
   // task assignment
   assignedTaskId: string | null
   depositStack: { col: number; row: number; layer: number } | null
+  /** This cart's own deposit station beside one wall of the bin (fixed per run). */
+  depositBerth: DepositBerth | null
 
   // collision cooldown so we don't flip-flop back and forth
   collisionCooldown: number
@@ -395,6 +470,7 @@ export interface CargoTask {
   pickup: { x: number; z: number } // metres
   pickupCell: GridPoint
   status: 'bouncing' | 'assigned' | 'in_transit' | 'delivered'
+  /** Cart that claimed this crate. Retained after delivery as its credit. */
   assignedRobot: string | null
   // spawn animation offset so crates appear at staggered heights
   spawnPhase: number
@@ -589,8 +665,7 @@ export class SimulationEngine {
   private completionTimes: number[] = []
   // stack layers needed per bay to hold this run's crates
   private layersPerSlot = MAX_LAYERS
-  // parking spots for this floor, computed once the run ends
-  private parkCellCache: GridPoint[] | null = null
+
   // sim time the bin filled; null until then
   private binFullAt: number | null = null
 
@@ -620,7 +695,6 @@ export class SimulationEngine {
     this.events = []
     this.eventSeq = 0
     this.completionTimes = []
-    this.parkCellCache = null
     this.binFullAt = null
     this.occupied.clear()
     this.robotStartCells.clear()
@@ -664,6 +738,9 @@ export class SimulationEngine {
         animT: 0,
         assignedTaskId: null,
         depositStack: null,
+        // Each cart owns one berth on one wall of the bin, so the fleet deposits
+        // from four directions instead of queueing on a single aisle row.
+        depositBerth: DEPOSIT_BERTHS[i % DEPOSIT_BERTHS.length] ?? null,
         collisionCooldown: 0,
       })
     })
@@ -821,60 +898,18 @@ export class SimulationEngine {
   // ── End-of-run parking ────────────────────────────────────────────────────────
 
   /**
-   * Parking spots for a finished run, deterministic for a given floor.
+   * The spot this cart ends the run on: straight out from its own berth (`PARK_STEPS`).
    *
-   * Every cart used to finish the mission standing on its deposit approach cell,
-   * which piled all five on the same aisle row in front of the bin — the fleet
-   * covered its own stacks and only the crates in the front bays read on screen.
-   * These spots sit PARK_MIN..MAX metres back from the bin, fanned out either
-   * side of its centre line and MIN_CART_SEPARATION_M apart, so all five carts
-   * stay visible next to the full bin.
+   * Returns null when that spot is unusable — blocked floor, or a crate still
+   * standing there — so the cart finishes on its berth instead of driving
+   * somewhere it cannot stand; the settle timeout then ends the run.
    */
-  private parkCells(): GridPoint[] {
-    if (this.parkCellCache) return this.parkCellCache
-
-    const candidates: GridPoint[] = []
-    for (let r = 21; r <= 24; r++) {
-      for (let c = 2; c < W - 2; c++) {
-        if (blocks[r][c]) continue
-        // a 1.2 m cart needs its own cell and the four around it clear
-        if (blocks[r - 1][c] || blocks[r + 1][c] || blocks[r][c - 1] || blocks[r][c + 1]) continue
-        const key = `${c},${r}`
-        if (this.occupied.has(key)) continue // never park on a crate
-        const w = cellToWorld({ x: c, z: r })
-        const d = distance(w, DEPOT_CENTER)
-        if (d < PARK_MIN_DEPOT_M || d > PARK_MAX_DEPOT_M) continue
-        candidates.push({ x: c, z: r })
-      }
-    }
-
-    // Fan out from the bin's centre line, and take the deepest row first so the
-    // spots read as a staggered rank rather than one shoulder-to-shoulder row.
-    candidates.sort((a, b) => {
-      const aw = cellToWorld(a)
-      const bw = cellToWorld(b)
-      const da = Math.abs(aw.x - DEPOT_CENTER.x)
-      const db = Math.abs(bw.x - DEPOT_CENTER.x)
-      if (Math.abs(da - db) > 1e-6) return da - db
-      return bw.z - aw.z
-    })
-
-    const cells: GridPoint[] = []
-    for (const cell of candidates) {
-      const w = cellToWorld(cell)
-      if (cells.some((p) => distance(cellToWorld(p), w) < MIN_CART_SEPARATION_M)) continue
-      cells.push(cell)
-      if (cells.length === PARK_SLOTS) break
-    }
-    this.parkCellCache = cells
-    return cells
-  }
-
-  /** Parking spot for one cart; wheels off the same list when a spot is unusable. */
-  private parkCellFor(index: number): GridPoint | null {
-    const cells = this.parkCells()
-    if (cells.length === 0) return null
-    return cells[index % cells.length]
+  private parkCellFor(robot: RobotSim): GridPoint | null {
+    if (!robot.depositBerth) return null
+    const cell = parkSpotForBerth(robot.depositBerth)
+    if (blocks[cell.z][cell.x]) return null
+    if (this.occupied.has(`${cell.x},${cell.z}`)) return null
+    return cell
   }
 
   /**
@@ -883,7 +918,7 @@ export class SimulationEngine {
    */
   private beginParking(robot: RobotSim): void {
     if (!this.binFull() || robot.task_id !== null) return
-    const cell = this.parkCellFor(robot.index)
+    const cell = this.parkCellFor(robot)
     if (!cell) return
 
     const target = cellToWorld(cell)
@@ -952,11 +987,14 @@ export class SimulationEngine {
     return best
   }
 
-  private depotApproachCell(stack: { col: number; row: number }): GridPoint {
-    const w = slotWorld(stack.col, stack.row)
-    const aisleZ = cellToWorld({ x: 0, z: APPROACH_ROW }).z
-    const col = Math.max(32, Math.min(35, worldToCell(w.x, aisleZ).x))
-    return { x: col, z: APPROACH_ROW }
+  /**
+   * Where this cart stands to deposit: its own berth on one wall of the bin, so
+   * carts approach from four different directions instead of all funnelling onto
+   * the same aisle row. The north berth is the fallback for a cart that somehow
+   * has no station assigned.
+   */
+  private depotBerthFor(robot: RobotSim): GridPoint {
+    return robot.depositBerth?.cell ?? { x: 33, z: DEPOT_CELLS.z0 - 1 }
   }
 
   /**
@@ -1093,7 +1131,7 @@ export class SimulationEngine {
       robot.nav_state = 'idle'
       return
     }
-    const goal = this.depotApproachCell(stack)
+    const goal = this.depotBerthFor(robot)
     robot.path = toWorldPath(findPath(worldToCell(robot.x, robot.z), goal))
     robot.pathIndex = 0
     robot.nav_state = 'moving_to_depot'
@@ -1122,7 +1160,11 @@ export class SimulationEngine {
     task.status = 'delivered'
     task.stack = stack
     task.stackTarget = { x: w.x, y: layerY(stack.layer), z: w.z }
-    task.assignedRobot = null
+    // Keep `assignedRobot` as the haulage credit: the crate is in the bin, but
+    // the cart that moved it still owns the delivery. Clearing it here left
+    // every finished run with zero per-cart credits, which emptied the
+    // per-robot leaderboard. The cart is freed by clearing its own
+    // `assignedTaskId` below.
 
     robot.task_id = null
     robot.assignedTaskId = null

@@ -16,6 +16,7 @@ import type {
   RewardSplit,
   RobotFailureResponse,
   RobotState,
+  SimRunCapture,
   ValidatorContextSnapshot,
   ValidatorNetwork,
 } from '../types'
@@ -71,15 +72,12 @@ export const api = {
     )
   },
 
-  /** Start a backend mission (auto-capture produces a benchmark row). */
-  createMission(payload: {
-    robot_count: number
-    task_count: number
-    seed: number
-    policy: string
-    time_limit_s?: number
-  }): Promise<{ id: string }> {
-    return request<{ id: string }>('/missions/', {
+  /**
+   * Record a finished SIM mission as a benchmark row. The backend recomputes
+   * the PoPW score from the metrics, so the row matches the run that produced it.
+   */
+  recordSimRun(payload: SimRunCapture): Promise<BenchmarkResult> {
+    return request<BenchmarkResult>('/experiments/sim-runs', {
       method: 'POST',
       body: JSON.stringify(payload),
     })

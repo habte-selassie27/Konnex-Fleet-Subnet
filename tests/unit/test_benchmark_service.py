@@ -9,6 +9,7 @@ Status: COMPLETE (Phase 9 dashboard surface).
 import json
 from pathlib import Path
 
+from backend.schemas import SimRunCaptureRequest
 from backend.services.benchmark_service import BenchmarkService
 
 
@@ -180,6 +181,90 @@ def test_excludes_e2e_smoke_runs_and_missing_dir(tmp_path: Path) -> None:
 
     assert BenchmarkService(tmp_path).list_benchmarks() == []
     assert BenchmarkService(tmp_path / "does-not-exist").list_benchmarks() == []
+
+
+def sim_run(**overrides: object) -> SimRunCaptureRequest:
+    """A finished SIM mission — 5 robots, 5 crates, 3 collisions, 39.4 s."""
+    payload: dict[str, object] = {
+        "mission_id": "sim-2698204157",
+        "policy": "cost_optimizer",
+        "scenario_id": "warehouse_v1",
+        "robot_count": 5,
+        "seed": 2698204157,
+        "task_count": 5,
+        "tasks_completed": 5,
+        "collision_count": 3,
+        "elapsed_seconds": 39.4,
+        "time_limit_s": 600.0,
+        "energy_consumed": 21.7,
+        "energy_budget": 500.0,
+        "failure_count": 0,
+        "per_robot": [
+            {
+                "robot_id": "robot_0",
+                "tasks_completed": 1,
+                "tasks_assigned": 1,
+                "battery_pct": 0.66,
+                "final_nav_state": "idle",
+            }
+        ],
+    }
+    payload.update(overrides)
+    return SimRunCaptureRequest(**payload)
+
+
+def test_sim_run_is_recorded_and_listed_with_its_own_metrics(tmp_path: Path) -> None:
+    service = BenchmarkService(tmp_path)
+
+    row = service.record_sim_run(sim_run())
+
+    assert (tmp_path / "sim_missions" / "sim-2698204157" / "result.json").exists()
+    assert row.harness == "sim_mission"
+    assert row.policy == "cost_optimizer"
+    assert row.mean_success_rate == 1.0
+    assert row.mean_collision_count == 3.0
+    assert row.mean_completion_time_s == 39.4
+    assert row.seed_range == [2698204157]
+    # The per-cart breakdown travels through unchanged (battery + final state).
+    assert row.per_robot == [
+        {
+            "robot_id": "robot_0",
+            "tasks_completed": 1,
+            "tasks_assigned": 1,
+            "battery_pct": 0.66,
+            "final_nav_state": "idle",
+        }
+    ]
+    # Same PoPW formula as the dashboard: 86.58 -> 86.6 for this run.
+    assert row.mean_popw_score == 86.58
+
+    listed = service.list_benchmarks()
+    assert [(r.policy, r.mean_popw_score) for r in listed] == [("cost_optimizer", 86.58)]
+    assert listed[0].source == str(Path("sim_missions") / "sim-2698204157")
+
+
+def test_sim_runs_are_not_collapsed_into_one_row_per_policy(tmp_path: Path) -> None:
+    service = BenchmarkService(tmp_path)
+    service.record_sim_run(sim_run(mission_id="sim-1", seed=1, collision_count=0))
+    service.record_sim_run(sim_run(mission_id="sim-2", seed=2, collision_count=3))
+
+    rows = service.list_benchmarks()
+
+    assert len(rows) == 2
+    assert {row.mean_collision_count for row in rows} == {0.0, 3.0}
+
+
+def test_sim_run_score_is_recomputed_not_trusted_and_ids_are_sanitized(
+    tmp_path: Path,
+) -> None:
+    service = BenchmarkService(tmp_path)
+
+    row = service.record_sim_run(sim_run(mission_id="../../etc/sim 1"))
+
+    assert row.mean_popw_score == 86.58
+    assert row.source.startswith("sim_missions")
+    assert ".." not in row.source
+    assert (tmp_path / "sim_missions" / "etc-sim-1" / "result.json").exists()
 
 
 def test_ignores_unreadable_and_policyless_files(tmp_path: Path) -> None:

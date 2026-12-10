@@ -207,6 +207,31 @@ class PaymentDemoResponse(BaseModel):
     summary: PaymentSummaryResponse
 
 
+class SimRunCaptureRequest(BaseModel):
+    """Body for POST /experiments/sim-runs — record a finished SIM mission.
+
+    The dashboard runs its mission client-side (the visible carts/crates scene).
+    This carries the metrics that run actually produced so the benchmark table
+    can list it; the backend recomputes the PoPW score from these primitives and
+    never accepts a client-supplied score.
+    """
+
+    mission_id: str = Field(min_length=1, max_length=120)
+    policy: str = Field(default="nearest", min_length=1, max_length=60)
+    scenario_id: str = Field(default="warehouse_v1", max_length=120)
+    robot_count: int = Field(default=5, ge=1, le=50)
+    seed: int = 0
+    task_count: int = Field(default=5, ge=1, le=500)
+    tasks_completed: int = Field(default=0, ge=0, le=500)
+    collision_count: int = Field(default=0, ge=0)
+    elapsed_seconds: float = Field(default=0.0, ge=0.0)
+    time_limit_s: float = Field(default=600.0, gt=0.0)
+    energy_consumed: float = Field(default=0.0, ge=0.0)
+    energy_budget: float = Field(default=500.0, gt=0.0)
+    failure_count: int = Field(default=0, ge=0)
+    per_robot: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class BenchmarkResult(BaseModel):
     """One measured policy row from experiments/results/**/result.json.
 

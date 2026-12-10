@@ -11,12 +11,16 @@ Status: COMPLETE (Phase 3 artifacts surfaced in Phase 9 dashboard).
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+import time as _time
 from pathlib import Path
 from typing import Any, cast
 
 import structlog
 
-from backend.schemas import BenchmarkResult
+from backend.schemas import BenchmarkResult, SimRunCaptureRequest
+from validator.scoring.engine import MissionResult, PoPWScoringEngine
 
 logger = structlog.get_logger(__name__)
 
@@ -26,12 +30,20 @@ _UNIFIED_BASE_FIELDS = ("scenario", "robot_count", "seed_range", "ran_at", "git_
 # Statuses backed by an actual execution (as opposed to SKIPPED/NOT_RUN/FAILED).
 _MEASURED_STATUSES = frozenset({"COMPLETE", "UNSTABLE"})
 
+# Harnesses whose artifacts are one distinct run each (own seed, own result).
+# Their rows are never collapsed into a single "best" row per policy/scale.
+_PER_RUN_HARNESSES = frozenset({"live_mission", "sim_mission"})
+
+# Mission ids become directory names — keep them to a safe character set.
+_UNSAFE_ID_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
 
 class BenchmarkService:
     """Normalize the result.json variants into one comparable row list."""
 
     def __init__(self, results_dir: Path) -> None:
         self._results_dir = results_dir
+        self._scorer = PoPWScoringEngine()
 
     def list_benchmarks(self) -> list[BenchmarkResult]:
         """Return one comparable benchmark row per policy/fleet size.
@@ -78,6 +90,72 @@ class BenchmarkService:
             )
         )
         return rows
+
+    def record_sim_run(self, run: SimRunCaptureRequest) -> BenchmarkResult:
+        """Persist a finished SIM mission and return its benchmark row.
+
+        The SIM scene runs in the browser, so a run only exists in the dashboard
+        unless it is written here. Everything stored comes from the metrics that
+        run reported (Law 1); the score is recomputed from those primitives with
+        the same PoPW engine the live missions use, so a client cannot submit a
+        score it did not earn.
+        """
+        mission_id = _UNSAFE_ID_CHARS.sub("-", run.mission_id.strip()).strip("-.")[:80]
+        if not mission_id:
+            raise ValueError("mission_id has no usable characters")
+
+        tasks_total = max(1, run.task_count)
+        completed = max(0, min(run.tasks_completed, tasks_total))
+        elapsed = max(0.0, run.elapsed_seconds)
+        score = self._scorer.score(
+            MissionResult(
+                tasks_completed=completed,
+                tasks_total=tasks_total,
+                elapsed_s=elapsed,
+                time_limit_s=run.time_limit_s,
+                collision_count=run.collision_count,
+                energy_consumed=run.energy_consumed,
+                energy_budget=run.energy_budget,
+                failure_count=run.failure_count,
+            )
+        )
+
+        payload: dict[str, Any] = {
+            "experiment_id": mission_id,
+            "policy": run.policy,
+            "scenario_id": run.scenario_id,
+            "harness": "sim_mission",
+            "robot_count": run.robot_count,
+            "n_runs": 1,
+            "mean_popw_score": score.final,
+            "std_popw_score": 0.0,
+            "mean_success_rate": completed / tasks_total,
+            "std_success_rate": 0.0,
+            "mean_collision_count": float(run.collision_count),
+            "std_collision_count": 0.0,
+            "mean_completion_time_s": elapsed,
+            "std_completion_time_s": 0.0,
+            "status": "COMPLETE",
+            "per_robot": run.per_robot,
+            "seed_range": [run.seed],
+            "ran_at": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+            "git_commit": _git_commit(),
+        }
+
+        path = self._results_dir / "sim_missions" / mission_id / "result.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+        row = self._to_result(payload, path)
+        if row is None:
+            raise ValueError("sim run could not be normalized into a benchmark row")
+        logger.info(
+            "sim_mission_recorded",
+            mission_id=mission_id,
+            policy=run.policy,
+            score=score.final,
+        )
+        return row
 
     def _load(self, path: Path) -> list[dict[str, Any]]:
         """Read one result file, flattening the known JSON shapes."""
@@ -132,6 +210,12 @@ class BenchmarkService:
         mean_score = _number(raw.get("mean_popw_score"))
         reported_status = _text(raw.get("status"))
         status = reported_status or ("COMPLETE" if mean_score is not None else "NOT_RUN")
+        raw_per_robot = raw.get("per_robot")
+        per_robot: list[dict[str, Any]] = (
+            [cast(dict[str, Any], entry) for entry in raw_per_robot if isinstance(entry, dict)]
+            if isinstance(raw_per_robot, list)
+            else []
+        )
 
         return BenchmarkResult(
             experiment_id=_text(raw.get("experiment_id")) or group or path.parent.name,
@@ -154,7 +238,7 @@ class BenchmarkService:
             ran_at=_text(raw.get("ran_at")) or "",
             git_commit=_text(raw.get("git_commit")) or "",
             source=str(relative),
-            per_robot=raw.get("per_robot") if isinstance(raw.get("per_robot"), list) else [],
+            per_robot=per_robot,
         )
 
 
@@ -171,7 +255,7 @@ def _best_per_scale(rows: list[BenchmarkResult]) -> list[BenchmarkResult]:
     """
     best: dict[tuple[str, int | None, str], BenchmarkResult] = {}
     for row in rows:
-        if row.harness == "live_mission":
+        if row.harness in _PER_RUN_HARNESSES:
             key = (row.policy, row.robot_count, row.source)
         else:
             key = (row.policy, row.robot_count, "")
@@ -189,7 +273,7 @@ def _best_per_measurement(rows: list[BenchmarkResult]) -> list[BenchmarkResult]:
     best: dict[tuple[str, int | None, float | None, str], BenchmarkResult] = {}
     for row in rows:
         score = None if row.mean_popw_score is None else round(row.mean_popw_score, 4)
-        if row.harness == "live_mission":
+        if row.harness in _PER_RUN_HARNESSES:
             key = (row.policy, row.n_runs, score, row.source)
         else:
             key = (row.policy, row.n_runs, score, "")
@@ -197,6 +281,16 @@ def _best_per_measurement(rows: list[BenchmarkResult]) -> list[BenchmarkResult]:
         if current is None or _preference(row) > _preference(current):
             best[key] = row
     return list(best.values())
+
+
+def _git_commit() -> str:
+    """Current commit for the artifact, or UNKNOWN outside a git checkout."""
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
+        ).decode().strip()
+    except Exception:  # noqa: BLE001 — provenance is best-effort, never fabricated
+        return "UNKNOWN"
 
 
 def _text(value: Any) -> str | None:

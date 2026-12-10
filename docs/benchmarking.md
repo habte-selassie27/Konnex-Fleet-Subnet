@@ -37,6 +37,23 @@ experiments/results/exp_006/
 `result.json` rows carry a `robot_count` field; `generate_report.py` appends it
 to the policy label so a scaled row is never confused with the baseline run.
 
+## Mission captures from the dashboard
+
+Two result files come from executed missions rather than from `make benchmark`,
+so the dashboard's benchmark table can list individual runs:
+
+| Path | Harness | Written by |
+|---|---|---|
+| `experiments/results/live_missions/<mission_id>/result.json` | `live_mission` | the backend fleet, when a mission completes (`FleetPaymentBridge`) |
+| `experiments/results/sim_missions/<mission_id>/result.json` | `sim_mission` | `POST /api/v1/experiments/sim-runs`, when the dashboard's visible SIM run finishes |
+
+Both carry the run's own metrics plus a `per_robot` breakdown (one entry per
+cart: tasks assigned/completed, battery, final nav state). `BenchmarkService`
+never collapses them into a single "best" row per policy — each is a distinct
+run with its own seed. A SIM capture's PoPW score is recomputed server-side from
+the submitted metrics with `validator/scoring/engine.py`, so a client cannot
+submit a score it did not earn.
+
 ## Why exp_004 / exp_005 are SKIPPED
 
 MAPPO is a continuous velocity policy evaluated through `FleetEnv` rollouts, not

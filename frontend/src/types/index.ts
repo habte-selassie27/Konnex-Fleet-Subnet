@@ -127,7 +127,7 @@ export interface RobotFailureResponse {
 
 // ─── Agentic payment layer (Arc + Circle USDC) ─────────────────────────────
 
-export type PaymentServiceType = 'charging' | 'fueling' | 'maintenance' | 'inspection'
+export type PaymentServiceType = 'charging' | 'fueling' | 'maintenance' | 'inspection' | 'task_reward'
 
 export interface ProviderQuote {
   provider_id: string
@@ -263,6 +263,33 @@ export interface BenchmarkResult {
   git_commit: string
   source: string
   per_robot?: { robot_id: string; tasks_completed: number; tasks_assigned: number; battery_pct: number | null; final_nav_state: string | null }[]
+}
+
+/**
+ * Metrics of a finished SIM mission (POST /experiments/sim-runs). The backend
+ * recomputes the PoPW score from these primitives — no score is sent.
+ */
+export interface SimRunCapture {
+  mission_id: string
+  policy: string
+  scenario_id: string
+  robot_count: number
+  seed: number
+  task_count: number
+  tasks_completed: number
+  collision_count: number
+  elapsed_seconds: number
+  time_limit_s: number
+  energy_consumed: number
+  energy_budget: number
+  failure_count: number
+  per_robot: {
+    robot_id: string
+    tasks_completed: number
+    tasks_assigned: number
+    battery_pct: number | null
+    final_nav_state: string | null
+  }[]
 }
 
 // ─── Policies (POST/GET /policies — backend router is a STUB) ────────────────

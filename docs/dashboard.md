@@ -85,6 +85,8 @@ Backend implementation: `backend/api/ws/fleet.py` (FleetConnectionManager + Flee
 | `GET /api/v1/robots` | Snapshot of all robot states | `api.getRobots()` |
 | `POST /api/v1/missions` | Configure + start a live mission (Phase 10 demo) | — |
 | `GET /api/v1/missions/{id}` | Current mission state (status, score) | — |
+| `GET /api/v1/experiments/benchmarks` | Measured rows: batch experiments plus live/SIM mission captures | `api.listBenchmarks()` |
+| `POST /api/v1/experiments/sim-runs` | Record the finished SIM run as a benchmark row (score recomputed server-side) | `api.recordSimRun()` |
 | `GET /api/v1/evaluations/{id}` | Evaluation result | `api.getEvaluation()` |
 | `POST /api/v1/robots/{id}/fail` | Inject failure (Phase 5) | `api.failRobot()` |
 | `GET /api/v1/health` | Liveness probe | `api.getHealth()` |

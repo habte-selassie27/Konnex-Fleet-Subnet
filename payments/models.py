@@ -26,6 +26,7 @@ class ServiceType(str, Enum):
     FUELING = "fueling"
     MAINTENANCE = "maintenance"
     INSPECTION = "inspection"
+    TASK_REWARD = "task_reward"
 
 
 class EventType(str, Enum):
@@ -35,6 +36,7 @@ class EventType(str, Enum):
     FUELING_REQUIRED = "fueling_required"
     MAINTENANCE_REQUIRED = "maintenance_required"
     INSPECTION_DUE = "inspection_due"
+    TASK_COMPLETED = "task_completed"
 
 
 class PaymentStatus(str, Enum):
