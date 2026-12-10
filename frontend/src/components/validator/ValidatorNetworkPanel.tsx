@@ -7,23 +7,14 @@
 //     never mock verdicts (AGENTS.md Law 1).
 //
 // The Konnex protocol adapter is STUB and labelled so in both paths.
-import { useEffect, useMemo, useState } from 'react'
 import { ExternalLink, ShieldCheck } from 'lucide-react'
 
-import { api } from '../../services/api'
 import { useMissionView } from '../../hooks/useMissionView'
-import type {
-  ConsensusDecision,
-  ValidatorNetwork,
-  ValidatorRole,
-} from '../../types'
+import { useValidatorNetwork } from '../../hooks/useValidatorNetwork'
+import type { ConsensusDecision, ValidatorRole } from '../../types'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { ValidatorRoleRow } from './ValidatorRoleRow'
-
-type LoadState =
-  | { kind: 'loading' }
-  | { kind: 'error'; message: string }
-  | { kind: 'data'; data: ValidatorNetwork }
+import { shortMissionId } from '../../data/missionView'
 
 const ROLES: ValidatorRole[] = ['execution', 'safety', 'performance']
 
@@ -40,43 +31,8 @@ function shortHash(hash: string): string {
 }
 
 export function ValidatorNetworkPanel() {
-  const { mission, source, validatorNetwork: simNetwork } = useMissionView()
-  const missionId = mission?.mission_id
-  const missionStatus = mission?.status
-  const [state, setState] = useState<LoadState>({ kind: 'loading' })
-
-  // Refetch when the live mission changes or reaches a terminal status: the
-  // verdict is only final once execution ends.
-  useEffect(() => {
-    // SIM runs are computed locally — no backend fetch.
-    if (source === 'simulation') return
-
-    let cancelled = false
-    setState({ kind: 'loading' })
-    api
-      .getValidatorNetwork()
-      .then((data) => {
-        if (!cancelled) setState({ kind: 'data', data })
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setState({
-            kind: 'error',
-            message: error instanceof Error ? error.message : 'Request failed',
-          })
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [source, missionId, missionStatus])
-
-  // SIM: use the locally-computed network (re-renders each tick). Live/recorded:
-  // use the fetched backend data.
-  const network = useMemo<ValidatorNetwork | null>(() => {
-    if (source === 'simulation' && simNetwork !== null) return simNetwork
-    return state.kind === 'data' ? state.data : null
-  }, [source, simNetwork, state])
+  const { source } = useMissionView()
+  const { network, state } = useValidatorNetwork()
 
   const verification = network?.verification ?? null
   const konnex = network?.konnex ?? null
@@ -135,7 +91,7 @@ export function ValidatorNetworkPanel() {
       {verification ? (
         <>
           <p className="mt-2 font-mono text-[10px] text-subtle">
-            #{verification.mission_id.slice(0, 8)} · {verification.policy} ·{' '}
+            #{shortMissionId(verification.mission_id)} · {verification.policy} ·{' '}
             {verification.tasks_completed}/{verification.task_count} tasks ·{' '}
             {verification.collision_count} collisions · evidence{' '}
             <span title={verification.evidence_hash}>

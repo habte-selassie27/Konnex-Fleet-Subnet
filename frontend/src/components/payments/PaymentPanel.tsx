@@ -49,9 +49,18 @@ export function PaymentPanel() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-amber-400">
-            MOCK / DEMO
-          </span>
+          {/* One mode badge, taken from the wallet the backend actually reports. */}
+          {wallet && (
+            wallet.is_mock ? (
+              <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-amber-400">
+                MOCK / DEMO
+              </span>
+            ) : (
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-400">
+                Live · {wallet.network}
+              </span>
+            )
+          )}
           <span className="rounded-full bg-violet-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-violet-400">
             Arc
           </span>
@@ -108,7 +117,9 @@ export function PaymentPanel() {
             </h3>
             {decisions.length === 0 ? (
               <div className="rounded-xl border border-slate-700/60 bg-slate-900 p-4 text-center text-xs text-slate-500">
-                No agent decisions yet — run the demo to see the agent evaluate providers.
+                {transactions.length > 0
+                  ? 'No agent decisions in this session — the payment history below was recorded earlier.'
+                  : 'No agent decisions yet — run the demo to see the agent evaluate providers.'}
               </div>
             ) : (
               <div className="space-y-3">

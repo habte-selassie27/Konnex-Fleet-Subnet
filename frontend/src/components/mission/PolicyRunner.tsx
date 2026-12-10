@@ -43,6 +43,9 @@ export function PolicyRunner() {
   const policy = useSimulationProvider((s) => s.policy)
   const setPolicy = useSimulationProvider((s) => s.setPolicy)
   const { snapshot } = useSimulationSnapshot()
+  const stagedSeed = useSimulationProvider((s) => s.seed)
+  const stagedItemCount = useSimulationProvider((s) => s.itemCount)
+
 
   const running = runState === 'running'
 
@@ -90,6 +93,11 @@ export function PolicyRunner() {
         <Play className="h-3.5 w-3.5" aria-hidden="true" />
         Run Mission
       </h2>
+      {/* The run on the floor right now — staged from this panel, the viewport's
+          Run Setup form, or Reset. The fields below configure the NEXT run. */}
+      <p className="mt-1 font-mono text-[10px] text-subtle" aria-live="polite">
+        Current run: seed {stagedSeed} · {stagedItemCount} crates · {ROBOT_COUNT} robots
+      </p>
 
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div className="flex flex-col gap-1">
@@ -121,7 +129,7 @@ export function PolicyRunner() {
             htmlFor="policy-runner-scenario"
             className="text-[10px] font-medium text-subtle uppercase tracking-wide"
           >
-            Scenario
+            Scenario (next run)
           </label>
           <select
             id="policy-runner-scenario"
@@ -138,7 +146,7 @@ export function PolicyRunner() {
             ))}
           </select>
           <p className="mt-0.5 text-[10px] text-subtle">
-            {ROBOT_COUNT} robots pick up {taskCount} crates.
+            Next run: {ROBOT_COUNT} robots pick up {taskCount} crates.
           </p>
         </div>
 
@@ -147,7 +155,7 @@ export function PolicyRunner() {
             htmlFor="policy-runner-seed"
             className="text-[10px] font-medium text-subtle uppercase tracking-wide"
           >
-            Seed
+            Seed (next run)
           </label>
           <div className="flex items-center gap-1.5">
             <input

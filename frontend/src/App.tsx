@@ -24,6 +24,10 @@ import { ErrorBoundary } from './components/shared/ErrorBoundary'
 import { PaymentPanel } from './components/payments/PaymentPanel'
 import { useUiStore } from './store/uiStore'
 
+// FleetPay (Arc + Circle USDC) is an experimental add-on outside the PoPW
+// evaluation flow, so the dashboard hides it unless explicitly enabled.
+const PAYMENTS_ENABLED = import.meta.env.VITE_ENABLE_PAYMENTS === 'true'
+
 export function App() {
   useFleetSocket()
   useAutoCaptureSim()
@@ -74,11 +78,13 @@ export function App() {
         </div>
       </ErrorBoundary>
 
-      <ErrorBoundary label="Payment panel">
-        <div className="grow overflow-y-auto px-3 pb-4">
-          <PaymentPanel />
-        </div>
-      </ErrorBoundary>
+      {PAYMENTS_ENABLED && (
+        <ErrorBoundary label="Payment panel">
+          <div className="grow overflow-y-auto px-3 pb-4">
+            <PaymentPanel />
+          </div>
+        </ErrorBoundary>
+      )}
     </div>
   )
 }

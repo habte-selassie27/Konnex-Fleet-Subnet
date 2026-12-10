@@ -7,6 +7,7 @@
 import { BarChart3 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
+import { BENCHMARK_SOURCES, benchmarkSource, type BenchmarkSourceKind } from '../../data/benchmarkSource'
 import { isMissionRun } from '../../data/missionRuns'
 import { api } from '../../services/api'
 import type { BenchmarkResult } from '../../types'
@@ -52,6 +53,12 @@ function metaLine(row: BenchmarkResult): string {
 }
 
 const MEASURED = /COMPLETE|UNSTABLE/
+
+const SOURCE_STYLES: Record<BenchmarkSourceKind, string> = {
+  sim3d: 'bg-cyan-500/15 text-cyan-500',
+  backend: 'bg-violet-500/15 text-violet-500',
+  fleetenv: 'bg-emerald-500/15 text-emerald-500',
+}
 
 export function BenchmarkTable() {
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
@@ -145,7 +152,20 @@ export function BenchmarkTable() {
               {displayed.map((row) => (
                 <tr key={`${row.policy}-${row.source}`} className="border-b border-line/40 last:border-b-0">
                   <td className="py-2 pr-2">
-                    <span className="font-mono text-fg">{row.policy}</span>
+                    {(() => {
+                      const rowSource = benchmarkSource(row)
+                      return (
+                        <span className="flex items-center gap-1.5">
+                          <span className="font-mono text-fg">{row.policy}</span>
+                          <span
+                            className={`rounded px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide ${SOURCE_STYLES[rowSource.kind]}`}
+                            title={`Source: ${rowSource.collisionRule}`}
+                          >
+                            {rowSource.label}
+                          </span>
+                        </span>
+                      )
+                    })()}
                     <span className="mt-0.5 block text-[10px] text-subtle">{metaLine(row)}</span>
                   </td>
                   <td className="py-2 pr-2 font-mono text-fg">
@@ -194,6 +214,21 @@ export function BenchmarkTable() {
               {displayed.length} measured
             </p>
           )}
+          <div className="mt-3 border-t border-line/60 pt-2.5 text-[10px] leading-snug text-subtle">
+            <p className="font-semibold text-muted">
+              Collision counts are only comparable within one source:
+            </p>
+            <ul className="mt-1 space-y-0.5">
+              {Object.values(BENCHMARK_SOURCES).map((src) => (
+                <li key={src.kind}>
+                  <span className={`mr-1.5 rounded px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide ${SOURCE_STYLES[src.kind]}`}>
+                    {src.label}
+                  </span>
+                  {src.collisionRule}.
+                </li>
+              ))}
+            </ul>
+          </div>
         </>
         )
       })()}

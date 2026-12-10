@@ -81,4 +81,21 @@ describe('simValidatorNetwork', () => {
     expect(net.verification!.consensus.validator_count).toBe(3)
     expect(net.konnex.note).toContain('STUB')
   })
+
+  it('reports time budget LEFT correctly, rounds times and states votes once', () => {
+    const engine = new SimulationEngine()
+    engine.reset(77)
+    run(engine, 30)
+    const v = netOf(engine)
+    const perf = v.assessments.find((a) => a.role === 'performance')!
+    const timeCheck = perf.checks.find((c) => c.name === 'time_budget')!
+
+    const left = Math.round((1 - v.elapsed_s / v.time_limit_s) * 100)
+    expect(timeCheck.detail).toMatch(/^\d+\.\ds of 600s limit /)
+    expect(timeCheck.detail).toContain(`(${left}% time budget left)`)
+    expect(perf.reason).toContain(`(${left}% time budget left)`)
+    // The panel appends "(n accept / m reject of 3)"; the reason must not repeat it.
+    expect(v.consensus.reason).not.toMatch(/accept \//)
+  })
 })
+

@@ -15,8 +15,11 @@ import { useMemo } from 'react'
 import { AlertTriangle, Bot, Clock, PackageCheck, Users } from 'lucide-react'
 
 import { calculatePopw } from '../../data/popw'
-import type { MissionView } from '../../data/missionView'
+import { shortMissionId, type MissionView } from '../../data/missionView'
 import { useMissionView } from '../../hooks/useMissionView'
+import { useValidatorNetwork } from '../../hooks/useValidatorNetwork'
+import { verdictFor } from '../../data/missionVerdict'
+import type { ConsensusDecision } from '../../types'
 import { useSimulationProvider } from '../../simulation/useSimulation'
 import { CumulativeEnergyChart } from './CumulativeEnergyChart'
 import { EnergyChart } from './EnergyChart'
@@ -31,6 +34,7 @@ function formatElapsed(seconds: number): string {
 
 export function MetricsDashboard() {
   const { mission, source, energyHistory } = useMissionView()
+  const { network } = useValidatorNetwork()
   // Playback state of the sim run — a staged-but-not-started run must not
   // display a "score" for a mission that has not executed any work yet.
   const runState = useSimulationProvider((s) => s.runState)
@@ -62,6 +66,10 @@ export function MetricsDashboard() {
   // validator's verdict.
   const provisional = mission !== null && mission.popw_score === null && score !== null
 
+  // The validators' decision on this same mission (ignored if the backend
+  // verified a different mission than the one on screen).
+  const consensus = verdictFor(network, mission?.mission_id ?? null)
+
   if (!mission) {
     return (
       <section aria-label="Mission metrics" className="space-y-4">
@@ -92,8 +100,17 @@ export function MetricsDashboard() {
           PoPW Score
         </h2>
         <div className="mt-3">
-          <ScoreGauge score={score} />
+          <ScoreGauge score={score} verdict={score === null ? null : consensus?.decision} />
         </div>
+        {score !== null && consensus && (
+          <p
+            className={`mx-auto mt-2 w-fit rounded-full px-2.5 py-0.5 text-center text-[10px] font-semibold uppercase tracking-wide ${VERDICT_STYLES[consensus.decision]}`}
+            title={consensus.reason}
+          >
+            Validators: {consensus.decision.toLowerCase()}
+            {consensus.label && ` · ${consensus.label}`}
+          </p>
+        )}
         <p
           className="mt-3 text-center text-[10px] font-medium uppercase tracking-widest text-subtle"
           title={
@@ -173,7 +190,7 @@ export function MetricsDashboard() {
         </h2>
         <p className="mt-2 text-sm capitalize text-fg">{mission.status}</p>
         <p className="mt-1 font-mono text-[10px] text-subtle">
-          {mission.mission_id.slice(0, 8)}
+          {shortMissionId(mission.mission_id)}
         </p>
         <div className="mt-3 border-t border-line pt-3">
           <SourcePill source={source} capturedAt={mission.captured_at} />
@@ -219,6 +236,14 @@ function EnergyChartish({
       No data yet
     </div>
   )
+}
+
+const VERDICT_STYLES: Record<ConsensusDecision, string> = {
+  ACCEPTED: 'bg-emerald-500/15 text-emerald-500',
+  REJECTED: 'bg-red-500/15 text-red-500',
+  DISPUTED: 'bg-amber-500/15 text-amber-500',
+  INCONCLUSIVE: 'bg-amber-500/15 text-amber-500',
+  PENDING: 'bg-sky-500/15 text-sky-500',
 }
 
 interface MetricRowProps {

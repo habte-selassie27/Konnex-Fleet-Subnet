@@ -1,10 +1,24 @@
 // ScoreGauge — PoPW score gauge. Per AGENTS.md §1.6: animates ONLY when the
 // score changes; shows "No data yet" when no score exists (never zeros).
 // Colors use the theme tokens so the gauge reads correctly in both modes.
+//
+// The arc color follows the validator consensus when one is known: a mission
+// the validators REJECTED is drawn red whatever its number, so a high score can
+// never read as a success the validators did not grant.
 import { useEffect, useState } from 'react'
+
+import type { ConsensusDecision } from '../../types'
 
 interface ScoreGaugeProps {
   score: number | null
+  /** Validator consensus for the same mission; null/undefined when not known. */
+  verdict?: ConsensusDecision | null
+}
+
+function arcColor(pct: number, verdict: ConsensusDecision | null | undefined): string {
+  if (verdict === 'REJECTED') return '#ef4444'
+  if (verdict === 'DISPUTED' || verdict === 'INCONCLUSIVE') return '#f59e0b'
+  return pct >= 70 ? '#10b981' : pct >= 40 ? '#f59e0b' : '#ef4444'
 }
 
 function polar(cx: number, cy: number, r: number, angleDeg: number) {
@@ -19,7 +33,7 @@ function arcPath(cx: number, cy: number, r: number, startDeg: number, endDeg: nu
   return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y}`
 }
 
-export function ScoreGauge({ score }: ScoreGaugeProps) {
+export function ScoreGauge({ score, verdict }: ScoreGaugeProps) {
   const [display, setDisplay] = useState<number | null>(score)
 
   // Animate only on actual change (prevents idle re-animation loops).
@@ -37,7 +51,11 @@ export function ScoreGauge({ score }: ScoreGaugeProps) {
     <div
       className="relative mx-auto h-36 w-36"
       role="img"
-      aria-label={value === null ? 'PoPW score: no data yet' : `PoPW score ${value.toFixed(1)} out of 100`}
+      aria-label={
+        value === null
+          ? 'PoPW score: no data yet'
+          : `PoPW score ${value.toFixed(1)} out of 100${verdict ? `, validators ${verdict.toLowerCase()}` : ''}`
+      }
     >
       <svg viewBox="0 0 120 120" className="h-full w-full">
         <path
@@ -51,7 +69,7 @@ export function ScoreGauge({ score }: ScoreGaugeProps) {
           <path
             d={arcPath(60, 60, 50, -225, -225 + angle)}
             fill="none"
-            stroke={pct >= 70 ? '#10b981' : pct >= 40 ? '#f59e0b' : '#ef4444'}
+            stroke={arcColor(pct, verdict)}
             strokeWidth={9}
             strokeLinecap="round"
             className="transition-all duration-700 ease-out"

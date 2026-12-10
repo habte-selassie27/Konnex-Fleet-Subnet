@@ -2,15 +2,12 @@
 //
 // Displays only values the simulation engine actually produced (AGENTS.md
 // Law 1): items collected, crates stacked in the bin, active carts, fleet
-// throughput, a reward-policy preview line, and the live action feed. If the
-// engine has not published yet it says "No data yet" rather than rendering
-// zeros. The reward preview is explicitly informational — no real payment
-// fires when a sim cart completes a task (see engine.ts and PaymentPanel).
-import { useMemo, useState } from 'react'
+// throughput, and the live action feed. If the engine has not published yet it
+// says "No data yet" rather than rendering zeros.
+import { useMemo } from 'react'
 import { Boxes, Layers, Package, Timer } from 'lucide-react'
 
 import { useSimulationProvider, useSimulationSnapshot } from '../../simulation/useSimulation'
-import { type TeamRewardEvent, setTeamRewardHandler } from '../../simulation/engine'
 import type { SimEventKind } from '../../simulation/engine'
 
 function formatTime(seconds: number): string {
@@ -30,17 +27,8 @@ const EVENT_DOT: Record<SimEventKind, string> = {
 }
 
 export function TelemetryOverlay() {
-  const { snapshot, engine } = useSimulationSnapshot()
+  const { snapshot } = useSimulationSnapshot()
   const runState = useSimulationProvider((s) => s.runState)
-  const [lastReward, setLastReward] = useState<TeamRewardEvent | null>(null)
-
-  useMemo(() => {
-    if (!engine) return
-    const handler = (event: TeamRewardEvent) => setLastReward(event)
-    setTeamRewardHandler(engine, handler)
-    return () => setTeamRewardHandler(engine, null)
-  }, [engine])
-
   const data = useMemo(() => {
     if (!snapshot) return null
 
@@ -151,26 +139,6 @@ export function TelemetryOverlay() {
           </p>
         ) : null}
 
-        {/* Reward-policy preview — informational only. */}
-        {lastReward && (
-          <div className="mt-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1.5">
-            <div className="flex items-center justify-between text-[10px]">
-              <span className="font-medium uppercase tracking-wider text-sky-400">
-                Reward preview
-              </span>
-              <span className="font-mono font-semibold text-sky-300">
-                ${lastReward.reward_usdc.toFixed(2)} USDC
-                {' · '}
-                {lastReward.reward_crates} crate
-              </span>
-            </div>
-            <p className="mt-0.5 text-[10px] text-subtle">
-              This is a preview only — no USDC moved, no Arc tx, no wallet spend.
-              The sim is a fallback viewer; real payments are gated by the backend
-              on operational failure, not task completion.
-            </p>
-          </div>
-        )}
       </div>
 
       {/* Action feed */}

@@ -11,6 +11,7 @@ import type { MissionStatus } from '../../types'
 import { useFleetStore } from '../../store/fleetStore'
 import { useMissionView } from '../../hooks/useMissionView'
 import { SourcePill } from '../shared/SourcePill'
+import { shortMissionId } from '../../data/missionView'
 
 const STATUS_STYLES: Record<MissionStatus, { label: string; className: string }> = {
   pending: { label: 'Pending', className: 'bg-elevated text-muted' },
@@ -62,7 +63,7 @@ export function MissionPanel() {
         </div>
       </div>
 
-      <p className="mt-2 font-mono text-xs text-subtle">#{mission.mission_id.slice(0, 8)}</p>
+      <p className="mt-2 font-mono text-xs text-subtle">#{shortMissionId(mission.mission_id)}</p>
 
       <div className="mt-3">
         <div className="mb-1 flex justify-between text-xs">

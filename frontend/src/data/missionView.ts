@@ -172,6 +172,15 @@ export function resolveFleetView(input: ResolveFleetViewInput): FleetView {
   }
 }
 
+/**
+ * Display form of a mission id. Short ids (`sim-240438`) are shown whole so
+ * every panel names the run exactly as the benchmark table does; long UUIDs
+ * are shortened to their first 8 characters plus an ellipsis.
+ */
+export function shortMissionId(missionId: string): string {
+  return missionId.length <= 16 ? missionId : `${missionId.slice(0, 8)}…`
+}
+
 /** Percentage of the mission time budget consumed, 0..100. */
 export function timeBudgetPct(mission: MissionView): number {
   if (!mission.time_limit_s || mission.time_limit_s <= 0) return 0

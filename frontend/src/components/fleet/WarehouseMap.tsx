@@ -7,6 +7,7 @@ import { useFleetState } from '../../hooks/useFleetState'
 import { useFleetStore } from '../../store/fleetStore'
 import { OfflineIndicator } from '../shared/OfflineIndicator'
 import { WarehouseRobot } from './WarehouseRobot'
+import { shortMissionId } from '../../data/missionView'
 
 const WORLD_WIDTH = 40 // meters
 const WORLD_DEPTH = 30 // meters
@@ -66,7 +67,7 @@ export function WarehouseMap() {
         </span>
         {mission ? (
           <span className="inline-flex items-center rounded-full bg-slate-900/80 px-3 py-1 text-xs font-medium text-slate-300 ring-1 ring-slate-700">
-            Mission {mission.mission_id.slice(0, 8)} · {mission.completed_tasks}/{mission.total_tasks} tasks
+            Mission {shortMissionId(mission.mission_id)} · {mission.completed_tasks}/{mission.total_tasks} tasks
           </span>
         ) : null}
       </div>

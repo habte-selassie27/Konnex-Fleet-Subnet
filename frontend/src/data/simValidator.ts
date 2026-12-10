@@ -189,7 +189,7 @@ export function simValidatorNetwork(snapshot: EngineSnapshot): ValidatorNetwork 
       {
         name: 'time_budget',
         passed: withinTime,
-        detail: `${elapsed_seconds}s of ${timeLimit}s limit (${Math.round((1 - efficiency) * 100)}% time budget left)`,
+        detail: `${elapsed_seconds.toFixed(1)}s of ${timeLimit}s limit (${Math.round(efficiency * 100)}% time budget left)`,
       },
       {
         name: 'energy_budget',
@@ -197,7 +197,7 @@ export function simValidatorNetwork(snapshot: EngineSnapshot): ValidatorNetwork 
         detail: `${energy_consumed.toFixed(1)} of ${energyBudget} energy units (${Math.round((1 - energyComponent) * 100)}% of the energy budget used)`,
       },
     ],
-    `Finished in ${elapsed_seconds}s (${Math.round(efficiency * 100)}% time budget left) with ${Math.round(
+    `Finished in ${elapsed_seconds.toFixed(1)}s (${Math.round(efficiency * 100)}% time budget left) with ${Math.round(
       (1 - energyComponent) * 100,
     )}% of the energy budget used.`,
   )
@@ -212,16 +212,16 @@ export function simValidatorNetwork(snapshot: EngineSnapshot): ValidatorNetwork 
   let reason: string
   if (safetyFinal.verdict === 'FAIL') {
     decision = 'REJECTED'
-    reason = `Safety validator vetoed the mission: ${collision_count} collision(s) exceed the 0-collision safety target — safety veto. (${acceptVotes} accept / ${rejectVotes} reject of 3)`
+    reason = `Safety validator vetoed the mission: ${collision_count} collision(s) exceed the 0-collision safety target — safety veto.`
   } else if (rejectVotes > 0) {
     decision = 'REJECTED'
-    reason = `A validator rejected the mission. (${acceptVotes} accept / ${rejectVotes} reject of 3)`
+    reason = 'A validator rejected the mission.'
   } else if (pendingVotes > 0) {
     decision = 'PENDING'
-    reason = `Awaiting final mission evidence. (${acceptVotes} accept / 0 reject of 3)`
+    reason = 'Awaiting final mission evidence.'
   } else {
     decision = 'ACCEPTED'
-    reason = `All validators passed the mission. (${acceptVotes} accept / 0 reject of 3)`
+    reason = 'All validators passed the mission.'
   }
 
   const verification = {
