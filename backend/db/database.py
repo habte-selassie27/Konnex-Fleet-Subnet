@@ -13,11 +13,25 @@ from sqlalchemy.ext.asyncio import (
 from sqlmodel import SQLModel
 
 
+def async_database_url(url: str) -> str:
+    """Pick the async driver for a plain URL (``postgresql://`` -> asyncpg).
+
+    docker-compose and most hosting providers hand out ``postgresql://`` or
+    ``postgres://`` URLs; the async engine needs an explicit async driver.
+    """
+    for prefix in ("postgresql://", "postgres://"):
+        if url.startswith(prefix):
+            return "postgresql+asyncpg://" + url[len(prefix) :]
+    if url.startswith("sqlite://"):
+        return "sqlite+aiosqlite://" + url[len("sqlite://") :]
+    return url
+
+
 class Database:
     """Async database facade over SQLModel metadata."""
 
     def __init__(self, url: str) -> None:
-        self._engine = create_async_engine(url)
+        self._engine = create_async_engine(async_database_url(url))
         self._session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
 
     @property

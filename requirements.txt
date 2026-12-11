@@ -10,6 +10,7 @@ pydantic-settings==2.15.0
 sqlmodel==0.0.39          # SQLAlchemy is managed transitively by SQLModel
 alembic==1.19.0
 aiosqlite==0.22.1         # SQLite driver for dev
+asyncpg==0.32.0  # PostgreSQL async driver (docker-compose DATABASE_URL)
 python-multipart==0.0.32
 httpx==0.28.1
 
