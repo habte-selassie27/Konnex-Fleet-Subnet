@@ -1,6 +1,6 @@
-"""SQLModel DB models: Evaluation (Mission/Policy added per phase).
+"""SQLModel DB models: evaluations, policies, payments.
 
-Status: COMPLETE (Phase 6 — Evaluation model used by the evaluations API).
+Status: COMPLETE (Phase 6 evaluations API, policy registry, payments).
 """
 
 import uuid
@@ -30,6 +30,23 @@ class EvaluationRecord(SQLModel, table=True):
     final_score: float | None = None
     artifact_hash: str = ""
     artifact_path: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class PolicyRecord(SQLModel, table=True):
+    """A miner-submitted policy, keyed by the SHA-256 of its artifact bytes."""
+
+    __tablename__ = "policies"
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)  # noqa: A003
+    name: str = Field(index=True)
+    version: str = ""
+    author: str = ""
+    algorithm: str = ""
+    policy_hash: str = Field(index=True, unique=True)
+    status: str = "VERIFIED"
+    size_bytes: int = 0
+    artifact_path: str = ""
     created_at: datetime = Field(default_factory=utcnow)
 
 

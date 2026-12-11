@@ -3,7 +3,7 @@
 Status: COMPLETE (Phase 6).
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -55,6 +55,10 @@ class EvaluationSubmitRequest(BaseModel):
     final_score: float | None = None
     artifact_hash: str = ""
     artifact: dict[str, Any] = Field(default_factory=dict)  # arbitrary artifact JSON payload
+    # Anti-gaming envelope (optional). When `nonce` is sent, the backend enforces
+    # freshness + one-time nonce and binds every field to the sealed artifact.
+    nonce: str | None = Field(default=None, max_length=128)
+    timestamp: float | None = None
 
 
 class EvaluationResponse(BaseModel):
@@ -223,7 +227,11 @@ class SimRunCaptureRequest(BaseModel):
     seed: int = 0
     task_count: int = Field(default=5, ge=1, le=500)
     tasks_completed: int = Field(default=0, ge=0, le=500)
+    # Physical contacts. Runs before the contact rule counted 1.4 m proximity
+    # stops here instead; `collision_rule` says which one this is.
     collision_count: int = Field(default=0, ge=0)
+    near_miss_count: int = Field(default=0, ge=0)
+    collision_rule: Literal["contact", "proximity_1.4m"] = "proximity_1.4m"
     elapsed_seconds: float = Field(default=0.0, ge=0.0)
     time_limit_s: float = Field(default=600.0, gt=0.0)
     energy_consumed: float = Field(default=0.0, ge=0.0)
@@ -291,6 +299,8 @@ class BenchmarkResult(BaseModel):
     policy: str
     scenario_id: str = ""
     harness: str = ""
+    # 3D sim rows: "contact" or "proximity_1.4m" (older runs); empty otherwise.
+    collision_rule: str = ""
     robot_count: int | None = None
     n_runs: int = 0
     seed_range: list[int] = Field(default_factory=list)
@@ -386,3 +396,58 @@ class ValidatorNetworkResponse(BaseModel):
     validators: list[ValidatorIdentityResponse]
     konnex: KonnexValidatorBridgeResponse
     verification: MissionVerificationResponse | None = None
+
+
+# ─── Background jobs (POST /jobs/*, GET /jobs/{id}) ─────────────────────────
+
+
+class BenchmarkJobRequest(BaseModel):
+    """Queue one experiments/configs/<config> benchmark on the ARQ worker."""
+
+    config: str = Field(min_length=1, max_length=120)
+
+
+class EvaluationJobRequest(BaseModel):
+    """Queue a built-in policy evaluation across seeds on the ARQ worker."""
+
+    policy: str = Field(min_length=1, max_length=60)
+    seeds: list[int] = Field(min_length=1)
+
+
+class JobResponse(BaseModel):
+    """A queued/running/completed job; `result` is the worker's return value."""
+
+    job_id: str
+    status: str
+    result: Any | None = None
+
+
+# ─── Policy registry (POST/GET /policies) ───────────────────────────────────
+
+
+class PolicySubmitRequest(BaseModel):
+    """Miner policy submission; the backend recomputes the SHA-256 itself."""
+
+    name: str = Field(min_length=1, max_length=80)
+    version: str = Field(default="0.1.0", min_length=1, max_length=40)
+    author: str = Field(default="", max_length=80)
+    algorithm: str = Field(min_length=1, max_length=60)
+    # Optional declared hash; rejected when it differs from the computed one.
+    policy_hash: str = Field(default="", max_length=71)
+    artifact_base64: str = Field(min_length=1)
+
+
+class PolicyResponse(BaseModel):
+    """A registered policy; `duplicate` is true when the artifact was known."""
+
+    id: str  # noqa: A003
+    name: str
+    version: str
+    author: str
+    algorithm: str
+    policy_hash: str
+    status: str
+    size_bytes: int
+    duplicate: bool = False
+    artifact_url: str
+    created_at: str
