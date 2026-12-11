@@ -54,6 +54,31 @@ run with its own seed. A SIM capture's PoPW score is recomputed server-side from
 the submitted metrics with `validator/scoring/engine.py`, so a client cannot
 submit a score it did not earn.
 
+## Policy comparison and significance (dashboard)
+
+The dashboard's Benchmarks panel leads with **one row per policy** from the
+unified FleetEnv run (`experiments/results/fleet_env_unified/result.json`),
+served by `GET /api/v1/experiments/summary` (`backend/services/benchmark_summary.py`).
+Every policy in that file ran the same scenario on the same seeds, so the rows
+are directly comparable:
+
+- Each metric (PoPW score, completion time, energy, collisions, success) is the
+  mean ± sample std over the per-seed `runs` in the artifact, with the run count.
+- Each non-baseline policy is compared with the `nearest` baseline using a
+  **two-sided paired Wilcoxon signed-rank test, paired by seed**, and the
+  p-values are **Holm-adjusted** across the compared policies for each metric.
+  The panel calls a difference better/worse only when p < 0.05.
+- Success is not tested: it is 100% for every policy in this run, so it does not
+  separate them.
+- If the file or its per-seed `runs` are missing, the summary is `NOT_RUN`.
+
+Every other measured row (dashboard and backend missions, scaling studies)
+is listed under the collapsed **Run history**, labelled with its simulator and
+run count. Single runs show their value with `n=1`, never "± 0.0". Collision
+counts are only comparable within one simulator: the 3D dashboard sim counts
+every proximity stop (< 1.4 m), the backend orchestrator counts contact
+(< 0.5 m), and FleetEnv counts contact (< 0.7 m).
+
 ## Why exp_004 / exp_005 are SKIPPED
 
 MAPPO is a continuous velocity policy evaluated through `FleetEnv` rollouts, not
