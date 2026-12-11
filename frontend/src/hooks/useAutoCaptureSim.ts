@@ -79,6 +79,8 @@ export function useAutoCaptureSim(): void {
         task_count: view.total_tasks,
         tasks_completed: view.completed_tasks,
         collision_count: view.collision_count,
+        near_miss_count: snapshot.nearMisses,
+        collision_rule: 'contact',
         elapsed_seconds: view.elapsed_seconds,
         time_limit_s: view.time_limit_s ?? SIM_TIME_LIMIT_S,
         energy_consumed: view.energy_consumed,

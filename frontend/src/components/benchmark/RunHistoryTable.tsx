@@ -22,6 +22,7 @@ type LoadState =
 
 const SOURCE_STYLES: Record<BenchmarkSourceKind, string> = {
   sim3d: 'bg-cyan-500/15 text-cyan-500',
+  sim3dLegacy: 'bg-slate-500/15 text-subtle',
   backend: 'bg-violet-500/15 text-violet-500',
   fleetenv: 'bg-emerald-500/15 text-emerald-500',
 }

@@ -22,6 +22,7 @@ const EVENT_DOT: Record<SimEventKind, string> = {
   pickup: 'bg-amber-500',
   stack: 'bg-emerald-500',
   collision: 'bg-red-500',
+  near_miss: 'bg-amber-500',
   charge: 'bg-sky-500',
   full: 'bg-red-500',
 }
@@ -50,6 +51,7 @@ export function TelemetryOverlay() {
       activeCarts,
       cartCount: robots.length,
       collisions: snapshot.collisions,
+      nearMisses: snapshot.nearMisses,
       batteryAvg,
       binFull: snapshot.binFull,
       events: [...snapshot.events].slice(-6).reverse(),
@@ -126,10 +128,21 @@ export function TelemetryOverlay() {
           <Bar label="Bin fill" value={data.capacity ? data.stacked / data.capacity : 0} tone="bg-emerald-500" />
           <Bar label="Fleet battery" value={data.batteryAvg} tone="bg-cyan-500" />
           <div className="flex justify-between text-[11px]">
-            <span className="text-subtle">Collisions</span>
+            <span className="text-subtle" title="Cart outlines touching">
+              Collisions (contact)
+            </span>
             <span className={`font-mono font-medium ${data.collisions > 0 ? 'text-red-500' : 'text-fg'}`}>
               {data.collisions}
             </span>
+          </div>
+          <div className="flex justify-between text-[11px]">
+            <span
+              className="text-subtle"
+              title="Times a cart stopped and waited because the floor ahead was held by another cart"
+            >
+              Traffic holds
+            </span>
+            <span className="font-mono font-medium text-fg">{data.nearMisses}</span>
           </div>
         </div>
 

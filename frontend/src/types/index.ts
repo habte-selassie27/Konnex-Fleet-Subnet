@@ -285,6 +285,8 @@ export interface BenchmarkResult {
   scenario_id: string
   /** Harness label, e.g. "FleetEnv" — empty when no unified-harness run exists. */
   harness: string
+  /** 3D sim rows only: the collision rule the run was counted with. */
+  collision_rule?: string
   robot_count: number
   n_runs: number
   seed_range: [number, number]
@@ -310,6 +312,9 @@ export interface BenchmarkResult {
  * Metrics of a finished SIM mission (POST /experiments/sim-runs). The backend
  * recomputes the PoPW score from these primitives — no score is sent.
  */
+/** 3D sim collision rule: "contact" (current) or "proximity_1.4m" (runs before the change). */
+export type SimCollisionRule = 'contact' | 'proximity_1.4m'
+
 export interface SimRunCapture {
   mission_id: string
   policy: string
@@ -318,7 +323,15 @@ export interface SimRunCapture {
   seed: number
   task_count: number
   tasks_completed: number
+  /** Physical contacts (cart outlines overlapping). */
   collision_count: number
+  /**
+   * Traffic holds: a cart waited because the floor ahead was held by another
+   * cart (older runs: proximity stops within 1.4 m). Never a collision.
+   */
+  near_miss_count: number
+  /** Which collision rule produced collision_count. */
+  collision_rule: SimCollisionRule
   elapsed_seconds: number
   time_limit_s: number
   energy_consumed: number
@@ -333,7 +346,7 @@ export interface SimRunCapture {
   }[]
 }
 
-// ─── Policies (POST/GET /policies — backend router is a STUB) ────────────────
+// ─── Policies (POST/GET /policies — miner policy registry) ───────────────────
 
 export interface PolicyRecord {
   id: string

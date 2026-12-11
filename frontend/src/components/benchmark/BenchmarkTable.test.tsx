@@ -100,7 +100,7 @@ describe('BenchmarkTable', () => {
   it('labels every row with the simulator that produced it, with a legend', async () => {
     listBenchmarks.mockResolvedValue([
       row(),
-      row({ experiment_id: 'sim-240438', policy: 'nearest', harness: 'sim_mission', n_runs: 1, source: 'sim-240438' }),
+      row({ experiment_id: 'sim-240438', policy: 'nearest', harness: 'sim_mission', collision_rule: 'contact', n_runs: 1, source: 'sim-240438' }),
       row({ experiment_id: 'live_abc', policy: 'hungarian', harness: 'live_mission', n_runs: 1, source: 'live_abc' }),
     ])
     render(<BenchmarkTable />)
