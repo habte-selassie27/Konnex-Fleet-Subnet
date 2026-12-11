@@ -8,12 +8,13 @@ Status: COMPLETE (Phase 3 artifacts, Phase 9 dashboard surface).
 
 from typing import cast
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, BackgroundTasks, Request, status
 
 from backend.schemas import BenchmarkResult, BenchmarkSummary, SimRunCaptureRequest
 from backend.security import require_api_key
 from backend.services.benchmark_service import BenchmarkService
 from backend.services.benchmark_summary import summarize_results_dir
+from backend.services.sim_reward_service import SimRewardService
 
 router = APIRouter(prefix="/experiments", tags=["experiments"])
 
@@ -47,12 +48,20 @@ async def benchmark_summary(request: Request) -> BenchmarkSummary:
     response_model=BenchmarkResult,
     status_code=status.HTTP_201_CREATED,
 )
-async def record_sim_run(body: SimRunCaptureRequest, request: Request) -> BenchmarkResult:
+async def record_sim_run(
+    body: SimRunCaptureRequest, request: Request, background: BackgroundTasks
+) -> BenchmarkResult:
     """Record a finished SIM mission as a real benchmark row.
 
     The dashboard's mission runs client-side, so this is the only way the run it
     just showed can appear in the benchmark table. Only the metrics the run
-    reported are stored; the PoPW score is recomputed here.
+    reported are stored; the PoPW score is recomputed here. If the local
+    validators accept the run, each cart is then paid its crate rewards once
+    (SimRewardService), after the response is sent.
     """
     require_api_key(request)
-    return _benchmarks(request).record_sim_run(body)
+    row = _benchmarks(request).record_sim_run(body)
+    rewards = cast(SimRewardService | None, getattr(request.app.state, "sim_rewards", None))
+    if rewards is not None and rewards.enabled:
+        background.add_task(rewards.pay_mission, row.experiment_id, body)
+    return row

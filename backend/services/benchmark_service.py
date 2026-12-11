@@ -138,6 +138,8 @@ class BenchmarkService:
             "std_success_rate": 0.0,
             "mean_collision_count": float(run.collision_count),
             "std_collision_count": 0.0,
+            "collision_rule": run.collision_rule,
+            "near_miss_count": run.near_miss_count,
             "mean_completion_time_s": elapsed,
             "std_completion_time_s": 0.0,
             "status": "COMPLETE",
@@ -227,6 +229,8 @@ class BenchmarkService:
             policy=policy,
             scenario_id=scenario,
             harness=_text(raw.get("harness")) or "",
+            collision_rule=_text(raw.get("collision_rule"))
+            or ("proximity_1.4m" if raw.get("harness") == "sim_mission" else ""),
             robot_count=_integer(raw.get("robot_count")),
             n_runs=_integer(raw.get("n_runs")) or len(_seed_list(raw.get("seed_range"))),
             seed_range=_seed_list(raw.get("seed_range")),
@@ -291,9 +295,11 @@ def _best_per_measurement(rows: list[BenchmarkResult]) -> list[BenchmarkResult]:
 def _git_commit() -> str:
     """Current commit for the artifact, or UNKNOWN outside a git checkout."""
     try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
-        ).decode().strip()
+        return (
+            subprocess.check_output(["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL)
+            .decode()
+            .strip()
+        )
     except Exception:  # noqa: BLE001 — provenance is best-effort, never fabricated
         return "UNKNOWN"
 
