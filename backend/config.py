@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     # Measured benchmark artifacts written by `make benchmark`; the dashboard
     # reads these, never invented rows (AGENTS.md Law 1).
     benchmark_results_dir: Path = Path("./experiments/results")
+    # Benchmark configs the jobs API may queue (POST /jobs/benchmark).
+    benchmark_configs_dir: Path = Path("./experiments/configs")
+    # Miner-submitted policy artifacts (POST /policies), stored by SHA-256.
+    policy_dir: Path = Path("./data/policies")
+    # ARQ queue for background benchmark/evaluation jobs (backend/workers).
+    redis_url: str = "redis://localhost:6379/0"
     minio_endpoint: str = ""  # empty -> local artifact store
     minio_access_key: str = "minioadmin"
     minio_secret_key: str = "minioadmin"
@@ -59,6 +65,9 @@ class Settings(BaseSettings):
     payment_live_bridge: bool = True
     payment_low_battery_threshold: float = 0.20  # matches FailureDetector warning tier
     payment_bridge_interval_s: float = 2.0
+    # 3D SIM missions: pay each cart TASK_REWARD_USDC per crate it stacked, once per
+    # mission, only when the local validator network ACCEPTS the reported run.
+    payment_sim_rewards: bool = True
     # Circle Wallets (required for PAYMENT_PROVIDER=real) — see docs/payments.md
     circle_api_key: str = ""
     circle_entity_secret: str = ""

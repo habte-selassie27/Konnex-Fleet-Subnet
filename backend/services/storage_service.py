@@ -13,11 +13,14 @@ The public save()/load() interface is identical for both backends so callers
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import boto3
 from botocore.client import Config as BotoConfig
 from botocore.exceptions import ClientError
+
+if TYPE_CHECKING:
+    from backend.config import Settings
 
 
 class ArtifactStore:
@@ -94,3 +97,15 @@ class ArtifactStore:
     @property
     def backend(self) -> str:
         return "s3" if self._s3 is not None else "local"
+
+
+def build_artifact_store(settings: Settings) -> ArtifactStore:
+    """The artifact store configured by settings (shared by API and worker)."""
+    return ArtifactStore(
+        settings.artifact_dir,
+        minio_endpoint=settings.minio_endpoint,
+        minio_access_key=settings.minio_access_key,
+        minio_secret_key=settings.minio_secret_key,
+        minio_bucket=settings.minio_bucket,
+        minio_secure=settings.minio_secure,
+    )

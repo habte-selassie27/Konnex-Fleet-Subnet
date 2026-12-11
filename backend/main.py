@@ -20,8 +20,11 @@ from backend.services.benchmark_service import BenchmarkService
 from backend.services.evaluation_service import EvaluationService
 from backend.services.fleet_payment_bridge import FleetPaymentBridge
 from backend.services.fleet_service import FleetAppState
+from backend.services.job_service import JobService
 from backend.services.payment_service import PaymentAppState
-from backend.services.storage_service import ArtifactStore
+from backend.services.policy_service import PolicyService
+from backend.services.sim_reward_service import SimRewardService
+from backend.services.storage_service import build_artifact_store
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -54,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.payment_bridge.start()
         yield
         await app.state.payment_bridge.stop()
+        await app.state.jobs.close()
         if app.state.ros_bridge is not None:
             app.state.ros_bridge.stop()
         await app.state.broadcaster.stop()
@@ -76,14 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     db = Database(config.database_url)
-    store = ArtifactStore(
-        config.artifact_dir,
-        minio_endpoint=config.minio_endpoint,
-        minio_access_key=config.minio_access_key,
-        minio_secret_key=config.minio_secret_key,
-        minio_bucket=config.minio_bucket,
-        minio_secure=config.minio_secure,
-    )
+    store = build_artifact_store(config)
     app.state.settings = config
     app.state.db = db
     app.state.evaluations = EvaluationService(db, store)
@@ -95,6 +92,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.benchmarks = BenchmarkService(results_dir)
     app.state.fleet = FleetAppState(config)
     app.state.payments = PaymentAppState(db, config)
+    app.state.sim_rewards = SimRewardService(app.state.payments, config, results_dir)
+    project_root = Path(__file__).resolve().parent.parent
+    configs_dir = config.benchmark_configs_dir
+    if not configs_dir.is_absolute():
+        configs_dir = project_root / configs_dir
+    # Redis is connected lazily on the first job request (503 when unreachable).
+    app.state.jobs = JobService(None, config.redis_url, configs_dir)
+    policy_dir = config.policy_dir
+    if not policy_dir.is_absolute():
+        policy_dir = project_root / policy_dir
+    app.state.policies = PolicyService(db, policy_dir)
 
     app.include_router(api_router, prefix="/api/v1")
     app.include_router(fleet_ws_router, prefix="/ws")
