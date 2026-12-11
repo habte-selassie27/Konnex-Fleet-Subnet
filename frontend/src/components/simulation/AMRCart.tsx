@@ -16,13 +16,14 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 
 import type { CargoTask, RobotSim } from '../../simulation/engine'
+import { CART_LENGTH_M, CART_WIDTH_M } from '../../simulation/engine'
 import type { ScenePalette } from './scenePalette'
 import { ledColorFor } from './scenePalette'
 import { CargoCrate } from './CargoCrate'
 
-export const CART_W = 1.2
+export const CART_W = CART_WIDTH_M
 export const CART_H = 0.3
-export const CART_L = 1.8
+export const CART_L = CART_LENGTH_M
 const WHEEL_R = 0.2
 const WHEEL_W = 0.1
 const DECK_Y = 0.5

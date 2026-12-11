@@ -37,7 +37,6 @@ function robot(overrides: Partial<RobotSim> = {}): RobotSim {
     assignedTaskId: null,
     depositStack: null,
     depositBerth: null,
-    collisionCooldown: 0,
     ...overrides,
   }
 }
@@ -49,6 +48,7 @@ function snapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
     depot: { slots: [] },
     simTime: 0,
     collisions: 0,
+    nearMisses: 0,
     collected: 0,
     stacked: 0,
     energyUsed: 0,

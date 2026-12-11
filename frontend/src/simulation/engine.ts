@@ -47,6 +47,18 @@
 // endpoint or a clearly-labeled client-side demo overlay, and should never fake
 // an on-chain settlement (AGENTS.md Law 1).
 
+import {
+  CART_LENGTH_M,
+  CART_WIDTH_M,
+  type Shape,
+  claimsTouch,
+  cartsOverlap,
+  footprint,
+  shapesTouch,
+  sweep,
+  turnDisc,
+} from './traffic'
+
 // ─── World ─────────────────────────────────────────────────────────────────────
 
 export const WORLD_W = 40
@@ -95,10 +107,12 @@ export function randomItemCount(rand: () => number = Math.random): number {
   return clampItemCount(MIN_ITEMS + Math.floor(rand() * (MAX_ITEMS - MIN_ITEMS + 1)))
 }
 
+export { CART_LENGTH_M, CART_WIDTH_M, cartsOverlap } from './traffic'
+
 /**
  * Minimum gap between cart start positions and between deposit berths. Carts are
- * 1.2 m wide and the engine flags a proximity stop under 1.4 m, so nothing in the
- * fleet layout may be closer than this.
+ * 1.2 m wide and 1.8 m long (half-diagonal 1.08 m), so two carts this far apart can
+ * never touch whichever way they face.
  */
 export const MIN_CART_SEPARATION_M = 2.2
 
@@ -326,6 +340,8 @@ function heuristic(a: GridPoint, b: GridPoint): number {
 export function findPath(
   start: GridPoint,
   goal: GridPoint,
+  /** Extra cells to route around (`"x,z"`), e.g. cells other carts stand on. */
+  avoid?: ReadonlySet<string>,
 ): Array<{ x: number; z: number }> {
   if (start.x === goal.x && start.z === goal.z) return []
   if (blocks[goal.z][goal.x] || blocks[start.z][start.x]) return []
@@ -372,6 +388,7 @@ export function findPath(
       const nc = curr.c + dc
       if (nr < 0 || nr >= D || nc < 0 || nc >= W) continue
       if (blocks[nr][nc]) continue
+      if (avoid?.has(`${nc},${nr}`) && !(nc === goal.x && nr === goal.z)) continue
       const nk = key(nr, nc)
       if (closed.has(nk)) continue
       const tentative = curG + 1
@@ -434,8 +451,6 @@ export interface RobotSim {
   /** This cart's own deposit station beside one wall of the bin (fixed per run). */
   depositBerth: DepositBerth | null
 
-  // collision cooldown so we don't flip-flop back and forth
-  collisionCooldown: number
 }
 
 // ─── Dispatch policy ───────────────────────────────────────────────────────────
@@ -504,7 +519,15 @@ function makeDepot(): DepotMatrix {
 
 // ─── Sim events (HUD status feed) ──────────────────────────────────────────────
 
-export type SimEventKind = 'spawn' | 'assign' | 'pickup' | 'stack' | 'collision' | 'charge' | 'full'
+export type SimEventKind =
+  | 'spawn'
+  | 'assign'
+  | 'pickup'
+  | 'stack'
+  | 'collision'
+  | 'near_miss'
+  | 'charge'
+  | 'full'
 
 export interface SimEvent {
   id: number
@@ -522,7 +545,13 @@ export interface EngineSnapshot {
   tasks: CargoTask[]
   depot: DepotMatrix
   simTime: number
+  /** Physical contacts: two cart outlines overlapping (counted once per contact). */
   collisions: number
+  /**
+   * Traffic holds: a cart stopped and waited because the floor it needed next
+   * was claimed by another cart (counted once per wait). Not a collision.
+   */
+  nearMisses: number
   /** crates picked up off the floor */
   collected: number
   /** crates placed in the storage bin */
@@ -551,6 +580,32 @@ export interface EngineSnapshot {
 
 const THROUGHPUT_WINDOW_S = 60
 const EVENT_LOG_LIMIT = 40
+
+/** Seconds a cart waits on traffic before it reroutes (or asks a parked cart to move). */
+const REROUTE_AFTER_S = 1.0
+/** Seconds between further reroute attempts while the wait goes on. */
+const REROUTE_EVERY_S = 2.0
+/** A detour may be at most this many cells longer than the blocked route. */
+const MAX_DETOUR_CELLS = 14
+/** A cart stepping aside keeps its new spot this far from the other cart's route. */
+const STEP_ASIDE_CLEARANCE_M = 2.4
+
+/** A cart longer than this step-aside route stays put and lets the other reroute. */
+const MAX_STEP_ASIDE_CELLS = 8
+
+/** Heading that squares a cart on each berth up to the bin wall. */
+const FACE_BIN: Record<BerthSide, number> = {
+  north: Math.PI,
+  east: -Math.PI / 2,
+  south: 0,
+  west: Math.PI / 2,
+}
+
+/** Absolute difference between two headings, in [0, π]. */
+function headingDelta(a: number, b: number): number {
+  const d = Math.abs(a - b) % (2 * Math.PI)
+  return d > Math.PI ? 2 * Math.PI - d : d
+}
 
 /**
  * Hungarian / Kuhn-Munkres optimal assignment for a rectangular cost matrix
@@ -641,6 +696,13 @@ export class SimulationEngine {
   public depot: DepotMatrix = makeDepot()
   public simTime = 0
   public collisions = 0
+  public nearMisses = 0
+  /** Cart pairs currently in contact, so one contact is counted once. */
+  private contactPairs = new Set<string>()
+  /** Active grid steps: where each moving cart is heading and the floor it holds. */
+  private segments = new Map<string, { to: { x: number; z: number }; claim: Shape[] }>()
+  /** Seconds each cart has been held by traffic in its current wait. */
+  private waits = new Map<string, number>()
   public collected = 0
   public completed = 0
   public totalSpawned = 0
@@ -688,6 +750,10 @@ export class SimulationEngine {
     this.depot = makeDepot()
     this.simTime = 0
     this.collisions = 0
+    this.nearMisses = 0
+    this.contactPairs.clear()
+    this.segments.clear()
+    this.waits.clear()
     this.collected = 0
     this.completed = 0
     this.totalSpawned = 0
@@ -741,7 +807,6 @@ export class SimulationEngine {
         // Each cart owns one berth on one wall of the bin, so the fleet deposits
         // from four directions instead of queueing on a single aisle row.
         depositBerth: DEPOSIT_BERTHS[i % DEPOSIT_BERTHS.length] ?? null,
-        collisionCooldown: 0,
       })
     })
 
@@ -922,23 +987,25 @@ export class SimulationEngine {
     if (!cell) return
 
     const target = cellToWorld(cell)
-    robot.vx = 0
-    robot.vz = 0
-    robot.heading = Math.atan2(DEPOT_CENTER.x - robot.x, DEPOT_CENTER.z - robot.z)
-    if (distance({ x: robot.x, z: robot.z }, target) < 0.35) {
+    if (!this.segments.has(robot.id) && distance({ x: robot.x, z: robot.z }, target) < 0.35) {
+      robot.vx = 0
+      robot.vz = 0
+      this.tryTurn(robot, Math.atan2(DEPOT_CENTER.x - robot.x, DEPOT_CENTER.z - robot.z))
       robot.path = []
       robot.pathIndex = 0
       robot.nav_state = 'staging'
       return
     }
-    robot.path = toWorldPath(findPath(worldToCell(robot.x, robot.z), cell))
+    robot.path = toWorldPath(findPath(this.navCell(robot), cell))
     robot.pathIndex = 0
     robot.nav_state = 'staging'
   }
 
   /** True when every cart has reached its parking spot and stopped. */
   cartsParked(): boolean {
-    return this.robots.every((r) => r.nav_state === 'staging' && r.pathIndex >= r.path.length)
+    return this.robots.every(
+      (r) => r.nav_state === 'staging' && r.pathIndex >= r.path.length && !this.segments.has(r.id),
+    )
   }
 
   /**
@@ -1079,8 +1146,12 @@ export class SimulationEngine {
     }
 
     const approach = this.approachCellFor(robot, task.pickupCell)
-    const path = toWorldPath(findPath(worldToCell(robot.x, robot.z), approach))
-    if (path.length === 0) {
+    const from = this.navCell(robot)
+    const path = toWorldPath(findPath(from, approach))
+    // An empty path is only a failure when the cart is not already standing on
+    // the approach cell — a cart already beside the crate just picks it up.
+    const alreadyThere = from.x === approach.x && from.z === approach.z
+    if (path.length === 0 && !alreadyThere) {
       this.releaseSlot(stack)
       return false
     }
@@ -1104,7 +1175,7 @@ export class SimulationEngine {
   private startPickup(robot: RobotSim, task: CargoTask): void {
     if (distance({ x: robot.x, z: robot.z }, task.pickup) > 1.4) {
       const approach = this.approachCellFor(robot, task.pickupCell)
-      robot.path = toWorldPath(findPath(worldToCell(robot.x, robot.z), approach))
+      robot.path = toWorldPath(findPath(this.navCell(robot), approach))
       robot.pathIndex = 0
       robot.nav_state = 'moving_to_cargo'
       return
@@ -1113,8 +1184,8 @@ export class SimulationEngine {
     robot.animT = 0
     robot.vx = 0
     robot.vz = 0
-    // align the forks toward the crate
-    robot.heading = Math.atan2(task.pickup.x - robot.x, task.pickup.z - robot.z)
+    // align the forks toward the crate (only if the turn has room)
+    this.tryTurn(robot, Math.atan2(task.pickup.x - robot.x, task.pickup.z - robot.z))
   }
 
   completePickup(robot: RobotSim, task: CargoTask): void {
@@ -1132,7 +1203,7 @@ export class SimulationEngine {
       return
     }
     const goal = this.depotBerthFor(robot)
-    robot.path = toWorldPath(findPath(worldToCell(robot.x, robot.z), goal))
+    robot.path = toWorldPath(findPath(this.navCell(robot), goal))
     robot.pathIndex = 0
     robot.nav_state = 'moving_to_depot'
   }
@@ -1142,8 +1213,12 @@ export class SimulationEngine {
     robot.animT = 0
     robot.vx = 0
     robot.vz = 0
+    // Square up to the bin wall rather than angle at the bay: the cart can then
+    // reverse straight out afterwards instead of needing room to spin round
+    // beside the other berths.
+    const side = robot.depositBerth?.side
     const w = slotWorld(stack.col, stack.row)
-    robot.heading = Math.atan2(w.x - robot.x, w.z - robot.z)
+    this.tryTurn(robot, side ? FACE_BIN[side] : Math.atan2(w.x - robot.x, w.z - robot.z))
   }
 
   completeDeposit(robot: RobotSim, task: CargoTask): void {
@@ -1202,10 +1277,7 @@ export class SimulationEngine {
     this.director()
     if (this.binFullAt === null && this.binFull()) this.binFullAt = this.simTime
 
-    for (const robot of this.robots) {
-      robot.collisionCooldown = Math.max(0, robot.collisionCooldown - dt)
-      this.tickRobot(robot, dt)
-    }
+    for (const robot of this.robots) this.tickRobot(robot, dt)
 
     this.detectCollisions()
     this.pruneCompletionTimes()
@@ -1241,11 +1313,13 @@ export class SimulationEngine {
 
     switch (robot.nav_state) {
       case 'idle':
-        if (robot.battery < 0.15) this.sendToCharger(robot)
+        // An idle cart only drives when it is stepping aside for traffic.
+        if (this.isDriving(robot)) this._moveTick(robot, dt)
+        else if (robot.battery < 0.15) this.sendToCharger(robot)
         else this.beginParking(robot)
         break
       case 'staging':
-        if (robot.pathIndex < robot.path.length) this._moveTick(robot, dt)
+        if (this.isDriving(robot)) this._moveTick(robot, dt)
         break
       case 'charging':
         this.chargeTick(robot)
@@ -1265,7 +1339,7 @@ export class SimulationEngine {
 
   private sendToCharger(robot: RobotSim): void {
     const pad = cellToWorld({ x: 5 + (robot.index % 2), z: 3 + (robot.index % 2) })
-    robot.path = toWorldPath(findPath(worldToCell(robot.x, robot.z), worldToCell(pad.x, pad.z)))
+    robot.path = toWorldPath(findPath(this.navCell(robot), worldToCell(pad.x, pad.z)))
     robot.pathIndex = 0
     robot.nav_state = 'charging'
     robot.vx = 0
@@ -1274,47 +1348,296 @@ export class SimulationEngine {
   }
 
   private chargeTick(robot: RobotSim): void {
-    if (robot.pathIndex < robot.path.length) {
-      this._moveTick(robot, 0.016)
+    // Charged carts go back to work wherever they are — a cart queued behind
+    // another on the pad must not wait there forever.
+    if (robot.battery >= 0.92 && !this.segments.has(robot.id)) {
+      robot.path = []
+      robot.pathIndex = 0
+      robot.nav_state = 'idle'
       return
     }
-    if (robot.battery >= 0.92) robot.nav_state = 'idle'
+    if (this.isDriving(robot)) this._moveTick(robot, 0.016)
+  }
+
+  // ── Traffic control ──────────────────────────────────────────────────────────
+  //
+  // Carts move one grid step at a time. Before a step a cart claims the floor
+  // the step needs — the strip it sweeps, plus the circle it turns through if it
+  // changes heading — and it only starts when that claim touches no other
+  // cart's claim. A cart's outline never leaves its own claim, so two carts can
+  // never touch. A cart that cannot claim waits (a traffic hold); a long wait
+  // routes around the carts in the way, or asks a parked cart to step aside.
+
+  /** The cell a cart's next path starts from: where its current step ends. */
+  private navCell(robot: RobotSim): GridPoint {
+    const seg = this.segments.get(robot.id)
+    return seg ? worldToCell(seg.to.x, seg.to.z) : worldToCell(robot.x, robot.z)
+  }
+
+  private isDriving(robot: RobotSim): boolean {
+    return this.segments.has(robot.id) || robot.pathIndex < robot.path.length
+  }
+
+  /** Floor a cart holds: its active step's claim, or its outline when standing. */
+  private claimOf(robot: RobotSim): Shape[] {
+    return this.segments.get(robot.id)?.claim ?? [footprint(robot)]
+  }
+
+  /** The first other cart whose claim `need` would touch, or null if the floor is free. */
+  private claimBlocker(robot: RobotSim, need: Shape[]): RobotSim | null {
+    for (const other of this.robots) {
+      if (other === robot) continue
+      if (claimsTouch(need, this.claimOf(other))) return other
+    }
+    return null
+  }
+
+  /** Turn on the spot when there is room to; otherwise keep the current heading. */
+  private tryTurn(robot: RobotSim, heading: number): void {
+    if (headingDelta(robot.heading, heading) < 1e-3) return
+    if (this.claimBlocker(robot, [turnDisc(robot)])) return
+    robot.heading = heading
+  }
+
+  /**
+   * Heading for a step. Local +Z is the fork direction, mapped onto the travel
+   * vector — except straight backwards, where the cart reverses rather than
+   * spinning round on the spot.
+   */
+  private stepHeading(robot: RobotSim, target: { x: number; z: number }): number {
+    const heading = Math.atan2(target.x - robot.x, target.z - robot.z)
+    return headingDelta(robot.heading, heading) > Math.PI - 1e-3 ? robot.heading : heading
+  }
+
+  /** Floor a step needs: the strip it sweeps, plus the turning circle if it turns. */
+  private stepClaim(robot: RobotSim, target: { x: number; z: number }): Shape[] {
+    const claim: Shape[] = [sweep(robot, target)]
+    if (headingDelta(robot.heading, this.stepHeading(robot, target)) > 1e-3) {
+      claim.push(turnDisc(robot))
+    }
+    return claim
   }
 
   private _moveTick(robot: RobotSim, dt: number): void {
-    const path = robot.path
-    if (!path.length || robot.pathIndex >= path.length) return
-
-    const target = path[robot.pathIndex]
-    const dx = target.x - robot.x
-    const dz = target.z - robot.z
-    const dist = Math.sqrt(dx * dx + dz * dz)
-
-    if (dist < 0.12) {
-      robot.x = target.x
-      robot.z = target.z
-      robot.vx = 0
-      robot.vz = 0
-      robot.pathIndex++
-      if (robot.pathIndex >= path.length) {
-        if (robot.nav_state === 'moving_to_cargo') {
-          const task = this.taskForRobot(robot)
-          if (task) this.startPickup(robot, task)
-        } else if (robot.nav_state === 'moving_to_depot') {
-          const stack = robot.depositStack
-          if (stack) this.startDeposit(robot, stack)
-        }
+    let seg = this.segments.get(robot.id)
+    if (!seg) {
+      const path = robot.path
+      while (robot.pathIndex < path.length && distance(robot, path[robot.pathIndex]) < 0.05) {
+        robot.pathIndex++
       }
-      return
+      if (robot.pathIndex >= path.length) {
+        this.arrive(robot)
+        return
+      }
+      const target = path[robot.pathIndex]
+      const claim = this.stepClaim(robot, target)
+      const blocker = this.claimBlocker(robot, claim)
+      if (blocker) {
+        this.hold(robot, blocker, dt)
+        return
+      }
+      this.waits.delete(robot.id)
+      robot.heading = this.stepHeading(robot, target)
+      seg = { to: { x: target.x, z: target.z }, claim }
+      this.segments.set(robot.id, seg)
     }
 
+    const dx = seg.to.x - robot.x
+    const dz = seg.to.z - robot.z
+    const dist = Math.sqrt(dx * dx + dz * dz)
     const step = Math.min(robot.speed * dt, dist)
-    robot.x += (dx / dist) * step
-    robot.z += (dz / dist) * step
-    robot.vx = (dx / dist) * robot.speed
-    robot.vz = (dz / dist) * robot.speed
-    // Local +Z is the fork direction; map it onto the travel vector.
-    robot.heading = Math.atan2(dx, dz)
+    if (dist > 1e-9) {
+      robot.x += (dx / dist) * step
+      robot.z += (dz / dist) * step
+      robot.vx = (dx / dist) * robot.speed
+      robot.vz = (dz / dist) * robot.speed
+    }
+    if (dist - step > 1e-6) return
+
+    // Step done: snap onto the cell centre and release everything but the outline.
+    robot.x = seg.to.x
+    robot.z = seg.to.z
+    robot.vx = 0
+    robot.vz = 0
+    this.segments.delete(robot.id)
+    const next = robot.path[robot.pathIndex]
+    if (next && distance(robot, next) < 0.05) robot.pathIndex++
+    if (robot.pathIndex >= robot.path.length) this.arrive(robot)
+  }
+
+  /** Reached the end of the path: start whatever the cart drove there to do. */
+  private arrive(robot: RobotSim): void {
+    if (robot.nav_state === 'moving_to_cargo') {
+      const task = this.taskForRobot(robot)
+      if (task) this.startPickup(robot, task)
+    } else if (robot.nav_state === 'moving_to_depot') {
+      const stack = robot.depositStack
+      if (stack) this.startDeposit(robot, stack)
+    }
+  }
+
+  /** Wait for claimed floor; reroute or ask a parked cart to move if it drags on. */
+  private hold(robot: RobotSim, blocker: RobotSim, dt: number): void {
+    robot.vx = 0
+    robot.vz = 0
+    const waited = this.waits.get(robot.id) ?? 0
+    if (waited === 0) {
+      this.nearMisses++
+      this.pushEvent(
+        'near_miss',
+        robot.id,
+        null,
+        `${cartLabel(robot)} held for ${cartLabel(blocker)} (traffic)`,
+      )
+    }
+    const now = waited + dt
+    this.waits.set(robot.id, now)
+
+    // Staggered by cart index so two carts stuck on each other do not both
+    // reroute on the same tick and meet again.
+    const first = REROUTE_AFTER_S + robot.index * 0.35
+    const round = (t: number) => (t < first ? -1 : Math.floor((t - first) / REROUTE_EVERY_S))
+    if (round(now) === round(waited)) return
+    if (this.reroute(robot)) return
+    if (this.outranks(robot, blocker) && this.stepAside(blocker, robot)) return
+    const behind = this.backOff(robot)
+    if (behind && this.outranks(robot, behind)) this.stepAside(behind, robot)
+  }
+
+  /** A cart that can be asked to pull aside: not mid-step and not handling a crate. */
+  private canYield(robot: RobotSim): boolean {
+    if (this.segments.has(robot.id)) return false
+    return robot.nav_state !== 'picking_up' && robot.nav_state !== 'depositing_stack'
+  }
+
+  /**
+   * Right of way: a cart that is not waiting always gives way to one that is;
+   * between two waiting carts the one that has waited longer goes first (ties by
+   * cart index), so two carts never ask each other to move at the same time.
+   */
+  private outranks(robot: RobotSim, other: RobotSim): boolean {
+    if (!this.canYield(other)) return false
+    const mine = this.waits.get(robot.id) ?? 0
+    const theirs = this.waits.get(other.id) ?? 0
+    if (theirs === 0) return true
+    if (Math.abs(mine - theirs) > 1e-6) return mine > theirs
+    return robot.index < other.index
+  }
+
+  /** Cells (`"x,z"`) other carts' claims cover, for routing around them. */
+  private cellsHeldByOthers(robot: RobotSim): Set<string> {
+    const held = new Set<string>()
+    for (const other of this.robots) {
+      if (other === robot) continue
+      const claim = this.claimOf(other)
+      const centre = worldToCell(other.x, other.z)
+      for (let r = centre.z - 3; r <= centre.z + 3; r++) {
+        for (let c = centre.x - 3; c <= centre.x + 3; c++) {
+          if (r < 0 || r >= D || c < 0 || c >= W) continue
+          const probe: Shape = { kind: 'disc', ...cellToWorld({ x: c, z: r }), r: CART_WIDTH_M / 2 }
+          if (claim.some((shape) => shapesTouch(probe, shape))) held.add(`${c},${r}`)
+        }
+      }
+    }
+    return held
+  }
+
+  /** Re-plan the rest of this cart's path around the carts currently in the way. */
+  /** Returns true when the detour's first step is free to take right now. */
+  private reroute(robot: RobotSim): boolean {
+    const goal = this.pathGoal(robot)
+    if (!goal) return false
+    const remaining = robot.path.length - robot.pathIndex
+    const detour = toWorldPath(findPath(this.navCell(robot), goal, this.cellsHeldByOthers(robot)))
+    if (detour.length === 0 || detour.length > remaining + MAX_DETOUR_CELLS) return false
+    if (this.claimBlocker(robot, this.stepClaim(robot, detour[0]))) return false
+    robot.path = detour
+    robot.pathIndex = 0
+    return true
+  }
+
+  private pathGoal(robot: RobotSim): GridPoint | null {
+    const last = robot.path[robot.path.length - 1]
+    return last ? worldToCell(last.x, last.z) : null
+  }
+
+  /**
+   * Break a standoff (two carts nose to nose with no room to turn): reverse one
+   * cell straight back, then plan on from there.
+   */
+  /** Returns the cart in the way when reversing is blocked by one, else null. */
+  private backOff(robot: RobotSim): RobotSim | null {
+    const goal = this.pathGoal(robot)
+    if (!goal) return null
+    const behind = { x: robot.x - Math.sin(robot.heading), z: robot.z - Math.cos(robot.heading) }
+    const cell = worldToCell(behind.x, behind.z)
+    const at = cellToWorld(cell)
+    // only along the grid, and only onto open floor
+    if (distance(at, behind) > 0.1 || blocks[cell.z][cell.x]) return null
+    const blocker = this.claimBlocker(robot, [sweep(robot, at)])
+    if (blocker) return blocker
+    robot.path = [at, ...toWorldPath(findPath(cell, goal))]
+    robot.pathIndex = 0
+    return null
+  }
+
+  /**
+   * Pull `yielder` out of `requester`'s way: to the nearest reachable cell clear
+   * of the requester's next stretch of route, then on to wherever it was going.
+   * Returns false when there is no such cell right now.
+   */
+  private stepAside(yielder: RobotSim, requester: RobotSim): boolean {
+    const route = requester.path.slice(requester.pathIndex, requester.pathIndex + 12)
+    const from = worldToCell(yielder.x, yielder.z)
+    const held = this.cellsHeldByOthers(yielder)
+    const clear = (at: { x: number; z: number }) =>
+      distance(at, requester) >= STEP_ASIDE_CLEARANCE_M &&
+      route.every((p) => distance(p, at) >= STEP_ASIDE_CLEARANCE_M)
+
+    // Breadth-first over open floor, nearest cells first.
+    const parent = new Map<string, string | null>([[`${from.x},${from.z}`, null]])
+    let frontier: GridPoint[] = [from]
+    let found: GridPoint | null = null
+    for (let depth = 0; depth < MAX_STEP_ASIDE_CELLS && !found; depth++) {
+      const next: GridPoint[] = []
+      for (const cell of frontier) {
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          const c = { x: cell.x + dx, z: cell.z + dz }
+          const k = `${c.x},${c.z}`
+          if (c.x < 1 || c.x >= W - 1 || c.z < 1 || c.z >= D - 1) continue
+          if (parent.has(k) || blocks[c.z][c.x] || held.has(k)) continue
+          parent.set(k, `${cell.x},${cell.z}`)
+          next.push(c)
+          const at = cellToWorld(c)
+          if (!found && !this.occupied.has(k) && clear(at) && !this.claimBlocker(yielder, [turnDisc(at)])) {
+            found = c
+          }
+        }
+      }
+      frontier = next
+    }
+    if (!found) return false
+
+    const aside: GridPoint[] = []
+    for (let k: string | null = `${found.x},${found.z}`; k && k !== `${from.x},${from.z}`; k = parent.get(k) ?? null) {
+      const [x, z] = k.split(',').map(Number)
+      aside.unshift({ x, z })
+    }
+    const asidePath = toWorldPath(aside)
+    if (asidePath.length === 0 || this.claimBlocker(yielder, this.stepClaim(yielder, asidePath[0]))) {
+      return false
+    }
+
+    // Afterwards carry on: the same goal for a working cart, the parking spot for
+    // a parked one, nowhere for an idle cart (it waits there for its next crate).
+    let goal: GridPoint | null = null
+    if (yielder.nav_state === 'staging') goal = this.parkCellFor(yielder)
+    else if (yielder.nav_state !== 'idle') goal = this.pathGoal(yielder)
+    const onward = goal ? toWorldPath(findPath(found, goal)) : []
+    yielder.path = [...asidePath, ...onward]
+    yielder.pathIndex = 0
+    this.pushEvent('near_miss', yielder.id, null, `${cartLabel(yielder)} pulling aside for ${cartLabel(requester)}`)
+    return true
   }
 
   private pickupTick(robot: RobotSim, dt: number): void {
@@ -1371,37 +1694,29 @@ export class SimulationEngine {
     return this.tasks.find((t) => t.id === robot.assignedTaskId) ?? null
   }
 
-  // ── Collision avoidance ───────────────────────────────────────────────────────
+  // ── Contact measurement ───────────────────────────────────────────────────────
 
+  /**
+   * Independent contact check: counts any two cart outlines that overlap (once
+   * per contact; it re-arms when the pair separates). Traffic control is meant
+   * to keep this at zero — this is the measurement that proves it.
+   */
   private detectCollisions(): void {
-    // 1.2 m wide carts: a 1.4 m threshold keeps carts from overlapping while
-    // tolerating the tight staging-area cluster that happens when all 5 carts
-    // idle around the charging pad. The previous 1.1 m threshold triggered
-    // constant proximity stops there and inflated the collision counter.
-    const THRESHOLD = 1.4
     for (let i = 0; i < this.robots.length; i++) {
       for (let j = i + 1; j < this.robots.length; j++) {
         const a = this.robots[i]
         const b = this.robots[j]
         const d = distance({ x: a.x, z: a.z }, { x: b.x, z: b.z })
-        if (d < THRESHOLD) this.pauseRobot(b, a)
+        const key = `${a.id}|${b.id}`
+        const touching = d < Math.hypot(CART_WIDTH_M, CART_LENGTH_M) && cartsOverlap(a, b)
+        if (touching && !this.contactPairs.has(key)) {
+          this.contactPairs.add(key)
+          this.collisions++
+          this.pushEvent('collision', b.id, null, `${cartLabel(b)} made contact with ${cartLabel(a)}`)
+        } else if (!touching) {
+          this.contactPairs.delete(key)
+        }
       }
-    }
-  }
-
-  private pauseRobot(robot: RobotSim, other: RobotSim): void {
-    if (robot.collisionCooldown > 0) return
-    const dx = other.x - robot.x
-    const dz = other.z - robot.z
-    const d = Math.sqrt(dx * dx + dz * dz)
-    if (d < 0.001) return
-    const vdot = (robot.vx * dx + robot.vz * dz) / d
-    if (vdot > 0.6) {
-      robot.vx = 0
-      robot.vz = 0
-      robot.collisionCooldown = 1
-      this.collisions++
-      this.pushEvent('collision', robot.id, null, `${cartLabel(robot)} proximity stop near ${cartLabel(other)}`)
     }
   }
 
@@ -1459,6 +1774,7 @@ export class SimulationEngine {
       depot: { slots: this.depot.slots.map((s) => ({ ...s })) },
       simTime: this.simTime,
       collisions: this.collisions,
+      nearMisses: this.nearMisses,
       collected: this.collected,
       stacked: this.completed,
       energyUsed: this.energyUsed,

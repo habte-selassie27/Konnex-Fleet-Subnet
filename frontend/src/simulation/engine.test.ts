@@ -13,8 +13,10 @@ import {
   MIN_CART_SEPARATION_M,
   MIN_ITEMS,
   PARK_MIN_DEPOT_M,
+  SIM_POLICIES,
   SimulationEngine,
   blocks,
+  cartsOverlap,
   cellToWorld,
   clampItemCount,
   distance,
@@ -24,6 +26,7 @@ import {
   slotWorld,
   worldToCell,
   type CargoTask,
+  type SimPolicy,
 } from './engine'
 
 /** Advance the engine in fixed 60 Hz steps. */
@@ -426,10 +429,12 @@ describe('end of a run — the fleet parks clear of the bin', () => {
 
       const dt = 1 / 60
       let collisionsAtBinFull: number | null = null
+      let nearMissesAtBinFull: number | null = null
       for (let step = 0; step < 900 / dt; step++) {
         engine.tick(dt)
         if (collisionsAtBinFull === null && engine.binFull()) {
           collisionsAtBinFull = engine.collisions
+          nearMissesAtBinFull = engine.nearMisses
         }
         if (engine.runComplete()) break
       }
@@ -438,6 +443,7 @@ describe('end of a run — the fleet parks clear of the bin', () => {
       expect(engine.runComplete()).toBe(true)
       // Nothing — not one proximity stop — happens on the drive to the spots.
       expect(engine.collisions).toBe(collisionsAtBinFull)
+      expect(engine.nearMisses).toBe(nearMissesAtBinFull)
     }
   })
 
@@ -464,4 +470,122 @@ describe('end of a run — the fleet parks clear of the bin', () => {
     runUntil(engine, () => engine.runComplete(), 60)
     expect(engine.cartsParked()).toBe(true)
   })
+})
+
+
+describe('collision rule: contact vs near miss', () => {
+  // Carts are 1.2 m wide (x when heading 0) and 1.8 m long (z when heading 0).
+  it('detects overlapping cart outlines', () => {
+    expect(cartsOverlap({ x: 0, z: 0, heading: 0 }, { x: 1.1, z: 0, heading: 0 })).toBe(true)
+    expect(cartsOverlap({ x: 0, z: 0, heading: 0 }, { x: 0, z: 1.7, heading: 0 })).toBe(true)
+  })
+
+  it('does not call carts 1.4 m apart side by side a contact', () => {
+    // The old rule logged this as a collision; there is 0.2 m between them.
+    expect(cartsOverlap({ x: 0, z: 0, heading: 0 }, { x: 1.4, z: 0, heading: 0 })).toBe(false)
+  })
+
+  it('uses each cart orientation', () => {
+    // Nose to nose along z, 1.7 m apart: overlap when both face z (1.8 m long)...
+    expect(cartsOverlap({ x: 0, z: 0, heading: 0 }, { x: 0, z: 1.7, heading: 0 })).toBe(true)
+    // ...but not when both are turned 90 degrees (now only 1.2 m deep along z).
+    const quarter = Math.PI / 2
+    expect(cartsOverlap({ x: 0, z: 0, heading: quarter }, { x: 0, z: 1.7, heading: quarter })).toBe(false)
+  })
+
+  it('catches corner-to-corner contact between turned carts', () => {
+    // B (turned 45 degrees) has one corner 5 cm inside A's corner at (0.6, 0.9).
+    // Their centres are ~1.93 m apart — beyond the 1.8 m cart length.
+    const a = { x: 0, z: 0, heading: 0 }
+    const touching = { x: 1.61, z: 1.06, heading: Math.PI / 4 }
+    expect(Math.hypot(touching.x, touching.z)).toBeGreaterThan(1.8)
+    expect(cartsOverlap(a, touching)).toBe(true)
+    // Pulled 10 cm further out along the diagonal, the corners no longer meet.
+    expect(cartsOverlap(a, { ...touching, x: 1.71, z: 1.16 })).toBe(false)
+  })
+
+  it('logs traffic holds as near misses, never as collisions', () => {
+    for (const seed of [5, 11, 77, 977, 4242]) {
+      const engine = new SimulationEngine()
+      engine.reset(seed, 12)
+      const dt = 1 / 60
+      for (let step = 0; step < 900 / dt && !engine.runComplete(); step++) engine.tick(dt)
+      const snapshot = engine.snapshot()
+      expect(snapshot.collisions).toBe(engine.collisions)
+      expect(snapshot.nearMisses).toBe(engine.nearMisses)
+      const contactEvents = snapshot.events.filter((e) => e.kind === 'collision')
+      const holdEvents = snapshot.events.filter((e) => e.kind === 'near_miss')
+      for (const event of contactEvents) expect(event.message).toMatch(/contact/)
+      for (const event of holdEvents) expect(event.message).toMatch(/held for|pulling aside/)
+    }
+  })
+})
+
+describe('traffic control', () => {
+  /** Run to completion (or 900 s) with uneven frame times, like a browser. */
+  function runMission(seed: number, items: number, policy: SimPolicy) {
+    const engine = new SimulationEngine()
+    engine.reset(seed, items, policy)
+    let jitter = seed % 997
+    let t = 0
+    let minGap = Infinity
+    while (!engine.runComplete() && t < 900) {
+      jitter = (jitter * 7919 + 13) % 1000
+      const dt = 1 / 144 + (jitter / 1000) * (0.05 - 1 / 144)
+      engine.tick(dt)
+      t += dt
+      for (let i = 0; i < engine.robots.length; i++) {
+        for (let j = i + 1; j < engine.robots.length; j++) {
+          const a = engine.robots[i]
+          const b = engine.robots[j]
+          if (cartsOverlap(a, b)) minGap = 0
+          else minGap = Math.min(minGap, distance(a, b))
+        }
+      }
+    }
+    return { engine, minGap }
+  }
+
+  it.each(SIM_POLICIES)('%s: carts never touch and every mission finishes', (policy) => {
+    // 1661710602 is a reported run that logged 8 contacts before traffic control.
+    for (const [seed, items] of [
+      [1661710602, 10],
+      [7, 6],
+      [88109, 15],
+      [64352, 6],
+      [159380, 10],
+      [206894, 25],
+    ] as const) {
+      const { engine, minGap } = runMission(seed, items, policy)
+      expect(engine.collisions, `${policy} seed ${seed}`).toBe(0)
+      expect(minGap, `${policy} seed ${seed}`).toBeGreaterThan(0)
+      expect(engine.runComplete(), `${policy} seed ${seed}`).toBe(true)
+      expect(engine.completed).toBe(items)
+    }
+  })
+
+  it('dispatches a crate to a cart already standing beside it', () => {
+    // Used to deadlock: the route to the approach cell was empty, which dispatch
+    // read as "no route", so the crate was never picked up.
+    const engine = new SimulationEngine()
+    engine.reset(42, 6, 'nearest')
+    const task = engine.tasks[0]
+    const beside = [
+      { x: task.pickupCell.x + 1, z: task.pickupCell.z },
+      { x: task.pickupCell.x - 1, z: task.pickupCell.z },
+      { x: task.pickupCell.x, z: task.pickupCell.z + 1 },
+      { x: task.pickupCell.x, z: task.pickupCell.z - 1 },
+    ].find((c) => !blocks[c.z]?.[c.x] && !engine.tasks.some((t) => t.pickupCell.x === c.x && t.pickupCell.z === c.z))
+    expect(beside).toBeDefined()
+    const robot = engine.robots[0]
+    const at = cellToWorld(beside!)
+    robot.x = at.x
+    robot.z = at.z
+    for (const other of engine.robots.slice(1)) other.battery = 0.1 // out of the auction
+    expect(engine.auctionTask(task)).toBe(true)
+    expect(robot.assignedTaskId).toBe(task.id)
+    for (let i = 0; i < 120 && robot.nav_state !== 'picking_up'; i++) engine.tick(1 / 60)
+    expect(robot.nav_state).toBe('picking_up')
+  })
+
 })
