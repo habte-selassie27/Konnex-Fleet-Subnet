@@ -236,6 +236,47 @@ export interface RobotPaymentAccount {
   decisions: AgentDecision[]
 }
 
+// ─── Benchmark summary (backend/schemas.py BenchmarkSummary → GET /experiments/summary) ─
+
+export interface MetricStat {
+  mean: number
+  std: number
+}
+
+/** One policy in the unified FleetEnv benchmark; p-values vs the baseline. */
+export interface PolicyComparisonRow {
+  policy: string
+  n_runs: number
+  is_baseline: boolean
+  success_rate: MetricStat
+  popw_score: MetricStat
+  completion_time_s: MetricStat
+  energy_consumed: MetricStat
+  collision_count: MetricStat
+  /** Holm-adjusted paired Wilcoxon p-value vs the baseline; null for the baseline. */
+  p_popw_score: number | null
+  p_completion_time_s: number | null
+  p_energy_consumed: number | null
+  p_collision_count: number | null
+}
+
+export interface BenchmarkSummary {
+  /** COMPLETE | NOT_RUN */
+  status: string
+  source: string
+  harness: string
+  scenario: string
+  robot_count: number
+  task_count: number
+  seed_range: number[]
+  baseline: string
+  test: string
+  alpha: number
+  git_commit: string
+  ran_at: string
+  rows: PolicyComparisonRow[]
+}
+
 // ─── Benchmarks (backend/schemas.py BenchmarkResult → GET /experiments/) ─────
 
 export interface BenchmarkResult {

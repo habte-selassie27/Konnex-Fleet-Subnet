@@ -3,6 +3,7 @@
 import type {
   AgentDecision,
   BenchmarkResult,
+  BenchmarkSummary,
   EvaluationResult,
   HealthStatus,
   PaymentAuthorizeResult,
@@ -152,6 +153,11 @@ export const api = {
    */
   listBenchmarks(): Promise<BenchmarkResult[]> {
     return request<BenchmarkResult[]>('/experiments/benchmarks')
+  },
+
+  /** One row per policy from the unified FleetEnv benchmark, with paired p-values. */
+  getBenchmarkSummary(): Promise<BenchmarkSummary> {
+    return request<BenchmarkSummary>('/experiments/summary')
   },
 
   /**
