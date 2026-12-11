@@ -168,10 +168,27 @@ Also available: `GET /api/v1/validators/missions/{mission_id}/verification`.
 ## API
 
 ```
-POST /api/v1/evaluations          # validator → backend (X-Fleet-API-Key)
+POST /api/v1/evaluations          # validator → backend (X-Fleet-API-Key; anti-gaming envelope, docs/security.md)
+GET  /api/v1/evaluations          # all evaluations
 GET  /api/v1/evaluations/{id}     # evaluation summary
 GET  /api/v1/evaluations/{id}/artifact   # stored artifact JSON
+
+POST /api/v1/policies             # miner submits artifact_base64; SHA-256 recomputed, mismatch → 422
+GET  /api/v1/policies             # registered policies (newest first)
+GET  /api/v1/policies/{id}/artifact      # the exact submitted bytes (re-verified)
+
+POST /api/v1/jobs/evaluation      # {"policy": "hungarian", "seeds": [1000, 1001]} → 202 + job_id
+POST /api/v1/jobs/benchmark       # {"config": "exp_001_nearest.yaml"} → 202 + job_id
+GET  /api/v1/jobs/{job_id}        # queued | in_progress | complete (+ worker result)
 ```
+
+Queued jobs run on the ARQ worker (`backend/workers/arq_worker.py`;
+`python -m backend.workers.arq_worker`, docker-compose `arq-worker`). An
+evaluation job validates the built-in allocator on each seed in-process and
+stores each result as a normal evaluation (listed by `GET /evaluations`). A
+benchmark job runs `experiments/scripts/run_experiment.py` on the config and
+returns the rows it wrote to `experiments/results/`. Without Redis the job
+endpoints answer 503; they never report a job that was not queued.
 
 Submission persists the evaluation record in the DB and the artifact JSON in
 the artifact store at `{policy_hash}/{evaluation_id}.json` (MinIO/S3 STUB).

@@ -76,8 +76,15 @@ Every other measured row (dashboard and backend missions, scaling studies)
 is listed under the collapsed **Run history**, labelled with its simulator and
 run count. Single runs show their value with `n=1`, never "± 0.0". Collision
 counts are only comparable within one simulator: the 3D dashboard sim counts
-every proximity stop (< 1.4 m), the backend orchestrator counts contact
-(< 0.5 m), and FleetEnv counts contact (< 0.7 m).
+contact (the 1.2 x 1.8 m cart outlines overlapping, once per contact) and
+reports traffic holds (a cart waiting for floor another cart holds) separately
+as near misses; the backend
+orchestrator counts contact (< 0.5 m); FleetEnv counts contact (< 0.7 m).
+
+3D runs recorded before the contact rule counted every proximity stop
+(< 1.4 m) as a collision. They are kept as measured and labelled
+**3D sim · old rule** (`collision_rule: "proximity_1.4m"`), so their higher
+collision counts are never mixed with contact-rule runs.
 
 ## Why exp_004 / exp_005 are SKIPPED
 

@@ -117,7 +117,7 @@ All endpoints under `/api/v1/payments`; mutating endpoints require
 | POST | `/payments/quote` | Agent observes a fleet event → provider decision + rationale |
 | POST | `/payments/authorize` | Policy-gate a payment request (no wallet access) |
 | POST | `/payments/execute` | Execute an authorized intent (USDC → Arc) |
-| POST | `/payments/demo` | Deterministic end-to-end demo (resets the demo wallet) |
+| POST | `/payments/demo` | Deterministic end-to-end demo: resets in mock mode, appends real payments in live mode |
 | GET | `/payments/wallet` | Agent wallet: balance, daily budget, spent, remaining |
 | GET | `/payments/transactions` | Transaction history (newest first) |
 | GET | `/payments/summary` | Aggregate agent-economy stats |
@@ -179,6 +179,63 @@ FleetPay panel shows a mission-driven payment a few seconds later — real
 event, real agent decision, real persisted transaction (settlement stays MOCK
 until credentials exist).
 
+### 3D mission crate rewards
+
+The dashboard's 3D mission runs in the browser. When it finishes, the
+dashboard posts the run summary to `POST /api/v1/experiments/sim-runs`. That
+records the benchmark row and then, after the response is sent,
+`backend/services/sim_reward_service.py` decides whether to pay:
+
+1. It rebuilds a `MissionEvidence` package from the summary and runs the local
+   validator network (`validator.network.verify_mission`, zero collisions
+   allowed). **No payment unless consensus is `ACCEPTED`.** Any collision —
+   two cart outlines touching — gets a safety veto. A cart waiting for
+   another to clear the way is a near miss and does not block payment. The
+   sim's traffic control keeps carts from touching (see "3D sim traffic
+   control" below), so a normal run is collision-free. Because consensus is 2-of-3, a collision-free run that missed
+   some crates can still be accepted, and then only the crates actually
+   stacked are paid.
+2. The per-cart credits must be consistent: no cart listed twice, no cart with
+   more crates than it was assigned, and the total equals tasks completed.
+   Otherwise the outcome is `SKIPPED`.
+3. Each cart is paid **once per mission**: `TASK_REWARD_USDC` ($5) × crates it
+   stacked, as one `task_reward` transaction through quote → authorize →
+   execute (daily budget and per-tx cap apply) with the configured
+   `PAYMENT_PROVIDER`.
+4. The mission id is claimed atomically in
+   `experiments/results/sim_missions/<id>/rewards.json` before paying, so a
+   re-posted run never pays twice. The file then holds the decision and each
+   payout.
+
+Trust boundary: the summary comes from the browser with the dashboard's API key.
+The validators check that it is internally consistent, but they cannot prove the
+physics happened. With `PAYMENT_PROVIDER=real`, anyone holding that key could
+post an accepted-looking run, limited by the daily budget. Turn this off with
+`PAYMENT_SIM_REWARDS=false`.
+
+#### 3D sim traffic control
+
+Before 2026-12-11 the 3D sim's braking was cosmetic: carts drove through each
+other, so most runs logged contacts and every one of them was vetoed. Carts now
+take floor space before they move (`frontend/src/simulation/traffic.ts`):
+
+- A cart moves one grid cell at a time. Before each step it claims the strip it
+  will sweep, plus its turning circle (radius 1.08 m) if it changes heading.
+  It starts only when that claim touches no other cart's claim, and its outline
+  never leaves its own claim, so two carts cannot touch.
+- A cart that cannot claim waits (a traffic hold, counted as a near miss). After
+  about a second it reroutes around the carts in the way; if there is no
+  detour, the cart that has waited longest gets right of way and the one
+  blocking it pulls aside (or reverses one cell) and then carries on.
+- Carts reverse straight back instead of spinning on the spot, and square up to
+  the bin wall when they deposit so they can back straight out.
+
+Contact detection is unchanged and runs on its own: it is how traffic control
+is checked. Headless replay (2026-12-11): 361 missions (3 policies × 40 seeds ×
+6/10/15 crates, plus the reported seed 1661710602) and 600 random missions
+(5–40 crates, uneven 7–50 ms frame times) had **0 contacts and 0 stuck runs**.
+The previous engine on the same 600 runs: 6,318 contacts, 4 stuck.
+
 ---
 
 ## 6. Configuration
@@ -198,6 +255,7 @@ Copy `.env.example` → `.env` (all defaults are demo-safe):
 | `PAYMENT_LIVE_BRIDGE` | `true` | Live telemetry → payment bridge (§5) |
 | `PAYMENT_LOW_BATTERY_THRESHOLD` | `0.20` | Battery level that raises `charging_required` |
 | `PAYMENT_BRIDGE_INTERVAL_S` | `2.0` | Bridge poll interval in seconds |
+| `PAYMENT_SIM_REWARDS` | `true` | Pay validator-accepted 3D mission crate rewards (§5) |
 
 ### Circle configuration (`PAYMENT_PROVIDER=real`)
 
@@ -283,9 +341,12 @@ links. The **Run demo** button triggers the deterministic end-to-end scenario
 > **Note:** reads are database-backed. Wallet spend, history, and summary come
 > from the SQLite `payments` table, so a backend restart shows the same data
 > (covered by `test_transactions_survive_a_restart`). The mock wallet balance
-> itself is in-process and resets with the backend, and `POST /payments/demo`
-> is an explicit reset: it clears the persisted ledger and re-tells the same
-> 3-event / $175 story.
+> itself is in-process and resets with the backend. `POST /payments/demo`
+> behaves according to the provider mode: with the mock provider it is an
+> explicit reset (it clears the persisted ledger and re-tells the same
+> 3-event / $175 story); with the live Circle/Arc provider it settles those
+> same 3 payments for real ($175 of testnet USDC) and appends them to the
+> ledger without clearing anything.
 
 ```bash
 python -m pytest tests/unit/test_payment_policy.py tests/unit/test_payment_agent.py \
