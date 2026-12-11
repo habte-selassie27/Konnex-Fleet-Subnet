@@ -7,6 +7,7 @@ Failed statuses receive score 0.0; the validator never crashes with a bad policy
 """
 
 import json
+import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Protocol, cast
@@ -208,6 +209,9 @@ async def post_evaluation_result(
         "final_score": result.score.final,
         "artifact_hash": result.evaluation_artifact.artifact_hash,
         "artifact": json.loads(result.evaluation_artifact.to_json()),
+        # Anti-gaming envelope: one-time nonce + the sealed artifact's timestamp.
+        "nonce": secrets.token_hex(16),
+        "timestamp": result.evaluation_artifact.timestamp,
     }
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
         response = await client.post(
