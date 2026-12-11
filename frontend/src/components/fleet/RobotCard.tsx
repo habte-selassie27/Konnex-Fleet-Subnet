@@ -5,6 +5,7 @@
 import {
   AlertTriangle,
   BatteryCharging,
+  CheckCircle2,
   CircleDot,
   Package,
   PackageCheck,
@@ -22,9 +23,14 @@ const NAV_META: Record<
 > = {
   idle: { label: 'Idle', icon: CircleDot, className: 'bg-slate-800 text-slate-300' },
   staging: {
-    label: 'Staging',
-    icon: CircleDot,
+    label: 'Parking',
+    icon: Move,
     className: 'bg-slate-700/60 text-slate-200',
+  },
+  done: {
+    label: 'Done',
+    icon: CheckCircle2,
+    className: 'bg-emerald-500/15 text-emerald-500',
   },
   moving: { label: 'Moving', icon: Move, className: 'bg-sky-500/15 text-sky-500' },
   picking: {
@@ -92,7 +98,9 @@ export function RobotCard({ robot }: { robot: FleetRobotCard }) {
           ) : (
             <>
               <Wrench className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>No task assigned</span>
+              <span>
+                {robot.nav === 'done' || robot.nav === 'staging' ? 'Mission complete' : 'No task assigned'}
+              </span>
             </>
           )}
         </span>

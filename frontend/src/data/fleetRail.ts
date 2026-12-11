@@ -15,7 +15,10 @@ import type { FleetCounts, FleetSource } from './missionView'
 /** Normalised cart state used by the sidebar badges. */
 export type RobotNavKind =
   | 'idle'
+  /** Driving to its parking spot after the bin is full (end of mission). */
   | 'staging'
+  /** Parked at the end of a completed mission. */
+  | 'done'
   | 'moving'
   | 'picking'
   | 'depositing'
@@ -44,6 +47,16 @@ export interface FleetRail {
   missionId: string | null
 }
 
+/**
+ * Readable final state for a recorded robot (benchmark per-robot rows). The SIM
+ * engine's end-of-run 'staging' means the cart finished and parked.
+ */
+export function finalStateLabel(state: string | null | undefined): string {
+  if (!state) return '—'
+  if (state === 'staging') return 'Done · parked'
+  return state.replace(/_/g, ' ')
+}
+
 // ─── simulation → cards ────────────────────────────────────────────────────────
 
 const SIM_NAV: Record<RobotSim['nav_state'], RobotNavKind> = {
@@ -70,7 +83,12 @@ export function railFromSimulation(
     const task = robot.assignedTaskId ? byId.get(robot.assignedTaskId) : undefined
     return {
       id: cartLabel(robot),
-      nav: SIM_NAV[robot.nav_state],
+      // A parked cart at the end of the run has finished its work: say so,
+      // rather than reading as a cart waiting to start.
+      nav:
+        robot.nav_state === 'staging' && robot.pathIndex >= robot.path.length
+          ? 'done'
+          : SIM_NAV[robot.nav_state],
       battery_pct: robot.battery,
       // The engine's own label for the crate on the forks / assigned to it.
       task_label: task ? crateLabel(task) : null,

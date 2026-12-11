@@ -8,6 +8,7 @@ import {
   averageBattery,
   cardsFromRobots,
   countCards,
+  finalStateLabel,
   railFromSimulation,
   type FleetRobotCard,
 } from './fleetRail'
@@ -86,13 +87,20 @@ describe('railFromSimulation', () => {
     expect(rail.cards[0].task_label).toBeNull()
   })
 
-  it('maps charging, staging and idle states and counts them honestly', () => {
+  it('maps charging, parking, done and idle states and counts them honestly', () => {
     const engine = new SimulationEngine()
-    const [a, b, c, d] = engine.robots
+    const [a, b, c, d, e] = engine.robots
     a.nav_state = 'charging'
+    // Still driving to its parking spot after the bin filled.
     b.nav_state = 'staging'
+    b.path = [{ x: b.x + 2, z: b.z }]
+    b.pathIndex = 0
     c.nav_state = 'depositing_stack'
     d.nav_state = 'idle'
+    // Parked at the end of the run: finished, not waiting to start.
+    e.nav_state = 'staging'
+    e.path = []
+    e.pathIndex = 0
 
     const rail = railFromSimulation(engine.robots, engine.tasks)
 
@@ -101,7 +109,7 @@ describe('railFromSimulation', () => {
       'staging',
       'depositing',
       'idle',
-      'idle',
+      'done',
     ])
     expect(rail.counts).toEqual({ total: 5, moving: 1, idle: 3, charging: 1, failed: 0 })
   })
@@ -156,5 +164,13 @@ describe('countCards / averageBattery', () => {
 
   it('returns zero averages for an empty rail', () => {
     expect(averageBattery([])).toBe(0)
+  })
+})
+
+describe('finalStateLabel', () => {
+  it('reads the end-of-run staging state as done and parked', () => {
+    expect(finalStateLabel('staging')).toBe('Done · parked')
+    expect(finalStateLabel('moving_to_depot')).toBe('moving to depot')
+    expect(finalStateLabel(null)).toBe('—')
   })
 })

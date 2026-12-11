@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
 import { latestMissionRow, missionLabel } from '../../data/missionRuns'
 import { api } from '../../services/api'
 import type { BenchmarkResult } from '../../types'
+import { finalStateLabel } from '../../data/fleetRail'
 
 export function PerRobotLeaderboard() {
   const [rows, setRows] = useState<BenchmarkResult[]>([])
@@ -71,7 +72,7 @@ export function PerRobotLeaderboard() {
                   ? '—'
                   : `${(r.battery_pct * 100).toFixed(0)}%`}
               </td>
-              <td className="py-2 pr-2 text-muted">{r.final_nav_state ?? '—'}</td>
+              <td className="py-2 pr-2 text-muted">{finalStateLabel(r.final_nav_state)}</td>
             </tr>
           ))}
         </tbody>
