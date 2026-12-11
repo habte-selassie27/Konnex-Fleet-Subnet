@@ -161,8 +161,8 @@ export const api = {
   },
 
   /**
-   * Submitted policies. The backend router is a STUB (Phase 2) — callers must
-   * surface the error honestly (PolicyRegistry shows "Policies unavailable").
+   * Submitted policies, newest first. On failure callers surface the error
+   * honestly (PolicyRegistry shows "Policies unavailable").
    */
   listPolicies(): Promise<PolicyRecord[]> {
     return request<PolicyRecord[]>('/policies/')

@@ -23,6 +23,7 @@ import { PolicyRunner } from './components/mission/PolicyRunner'
 import { ValidatorNetworkPanel } from './components/validator/ValidatorNetworkPanel'
 import { ErrorBoundary } from './components/shared/ErrorBoundary'
 import { PaymentPanel } from './components/payments/PaymentPanel'
+import { PolicyRegistry } from './components/policies/PolicyRegistry'
 import { useUiStore } from './store/uiStore'
 
 // FleetPay (Arc + Circle USDC) is an experimental add-on outside the PoPW
@@ -79,6 +80,13 @@ export function App() {
           <div className="mt-3">
             <PerRobotLeaderboard />
           </div>
+        </div>
+      </ErrorBoundary>
+
+      {/* Miner submissions: SHA-256 verified server-side (POST /policies). */}
+      <ErrorBoundary label="Policy registry">
+        <div className="px-3 pb-3">
+          <PolicyRegistry />
         </div>
       </ErrorBoundary>
 

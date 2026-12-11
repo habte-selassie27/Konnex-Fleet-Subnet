@@ -10,6 +10,8 @@ import { AgentDecisionCard } from './AgentDecisionCard'
 import { TransactionList } from './TransactionList'
 import { WalletCard } from './WalletCard'
 
+const REFRESH_MS = 5000
+
 export function PaymentPanel() {
   const wallet = usePaymentStore((s) => s.wallet)
   const summary = usePaymentStore((s) => s.summary)
@@ -24,6 +26,10 @@ export function PaymentPanel() {
 
   useEffect(() => {
     void refresh()
+    // Payouts also land in the background (live bridge, 3D mission crate
+    // rewards after validator acceptance), so keep the history current.
+    const timer = window.setInterval(() => void refresh({ silent: true }), REFRESH_MS)
+    return () => window.clearInterval(timer)
   }, [refresh])
 
   const decisions = lastDemo?.decisions.length
@@ -50,8 +56,8 @@ export function PaymentPanel() {
         </div>
         <div className="flex items-center gap-2">
           {/* One mode badge, taken from the wallet the backend actually reports. */}
-          {wallet && (
-            wallet.is_mock ? (
+          {wallet &&
+            (wallet.is_mock ? (
               <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-amber-400">
                 MOCK / DEMO
               </span>
@@ -59,8 +65,7 @@ export function PaymentPanel() {
               <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-400">
                 Live · {wallet.network}
               </span>
-            )
-          )}
+            ))}
           <span className="rounded-full bg-violet-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-violet-400">
             Arc
           </span>
@@ -124,7 +129,10 @@ export function PaymentPanel() {
             ) : (
               <div className="space-y-3">
                 {decisions.map((decision) => (
-                  <AgentDecisionCard key={`${decision.vehicle_id}-${decision.service}`} decision={decision} />
+                  <AgentDecisionCard
+                    key={`${decision.vehicle_id}-${decision.service}`}
+                    decision={decision}
+                  />
                 ))}
               </div>
             )}
