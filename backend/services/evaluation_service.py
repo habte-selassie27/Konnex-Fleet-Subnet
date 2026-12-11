@@ -46,7 +46,7 @@ class EvaluationService:
             await session.refresh(record)
         return self._to_response(record)
 
-    async def list(self):
+    async def list(self) -> list[EvaluationResponse]:  # noqa: A003
         """List all evaluations."""
         async with self._db.session() as session:
             result = await session.execute(select(EvaluationRecord))
