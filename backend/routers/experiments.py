@@ -10,9 +10,10 @@ from typing import cast
 
 from fastapi import APIRouter, Request, status
 
-from backend.schemas import BenchmarkResult, SimRunCaptureRequest
+from backend.schemas import BenchmarkResult, BenchmarkSummary, SimRunCaptureRequest
 from backend.security import require_api_key
 from backend.services.benchmark_service import BenchmarkService
+from backend.services.benchmark_summary import summarize_results_dir
 
 router = APIRouter(prefix="/experiments", tags=["experiments"])
 
@@ -32,6 +33,13 @@ async def list_benchmarks(request: Request) -> list[BenchmarkResult]:
 async def list_benchmark_rows(request: Request) -> list[BenchmarkResult]:
     """Alias used by the dashboard client."""
     return _benchmarks(request).list_benchmarks()
+
+
+@router.get("/summary", response_model=BenchmarkSummary)
+async def benchmark_summary(request: Request) -> BenchmarkSummary:
+    """One row per policy from the unified FleetEnv benchmark, with paired
+    significance tests against the nearest baseline (NOT_RUN if absent)."""
+    return summarize_results_dir(_benchmarks(request).results_dir)
 
 
 @router.post(

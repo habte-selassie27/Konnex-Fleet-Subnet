@@ -45,6 +45,11 @@ class BenchmarkService:
         self._results_dir = results_dir
         self._scorer = PoPWScoringEngine()
 
+    @property
+    def results_dir(self) -> Path:
+        """Root of the experiment result artifacts this service reads."""
+        return self._results_dir
+
     def list_benchmarks(self) -> list[BenchmarkResult]:
         """Return one comparable benchmark row per policy/fleet size.
 
