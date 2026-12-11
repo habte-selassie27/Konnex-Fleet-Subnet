@@ -155,10 +155,10 @@ export function MetricsDashboard() {
         {timeBudgetPct !== null && (
           <div className="mt-3">
             <div className="mb-1 flex justify-between text-xs">
-              <span className="text-subtle">Time budget</span>
+              <span className="text-subtle">Time used</span>
               <span className="font-mono text-fg">{Math.round(timeBudgetPct)}%</span>
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-elevated" role="img" aria-label={`Time budget ${Math.round(timeBudgetPct)}% used`}>
+            <div className="h-2 overflow-hidden rounded-full bg-elevated" role="img" aria-label={`Time used: ${Math.round(timeBudgetPct)}% of the time limit`}>
               <div
                 className={`h-full rounded-full transition-all duration-500 ${
                   timeBudgetPct >= 90 ? 'bg-red-500' : timeBudgetPct >= 75 ? 'bg-amber-500' : 'bg-sky-500'
@@ -178,6 +178,9 @@ export function MetricsDashboard() {
             {mission.energy_budget !== null && ` / ${mission.energy_budget} u`}
           </span>
         </div>
+        <p className="mt-1 text-[10px] text-subtle">
+          u = energy unit: 1 u is 1% of one robot&apos;s battery (100 u per robot).
+        </p>
         <div className="mt-3">
           <EnergyChartish mission={mission} source={source} energyHistory={energyHistory} />
         </div>

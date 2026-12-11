@@ -16,6 +16,7 @@ import { useAutoCaptureSim } from './hooks/useAutoCaptureSim'
 import { BenchmarkTable } from './components/benchmark/BenchmarkTable'
 import { PerRobotLeaderboard } from './components/benchmark/PerRobotLeaderboard'
 import { Header } from './components/layout/Header'
+import { HowItWorks } from './components/layout/HowItWorks'
 import { FleetViewport } from './components/fleet/FleetViewport'
 import { MissionPanel } from './components/mission/MissionPanel'
 import { PolicyRunner } from './components/mission/PolicyRunner'
@@ -43,13 +44,14 @@ export function App() {
   return (
     <div className="flex min-h-screen flex-col bg-surface text-fg transition-colors duration-200">
       <Header />
+      <HowItWorks />
 
       {/* The scene gets a definite height, never a shrinkable flex-basis: as a
           `flex-1 min-h-0` row it collapsed to ~60px whenever the panels below
           were tall, and `overflow-hidden` then clipped the 576px map to a
           blank strip. On desktop it fills the first screen; the panels below
           scroll with the page (AGENTS.md §1.7). */}
-      <div className="p-3 lg:h-[calc(100vh-3.5rem)] lg:min-h-[37.5rem] lg:shrink-0">
+      <div className="p-3 lg:h-[calc(100vh-6.5rem)] lg:min-h-[37.5rem] lg:shrink-0">
         <ErrorBoundary label="Fleet viewport">
           <div className="overflow-hidden rounded-xl border border-line/60 bg-panel lg:h-full">
             <FleetViewport />
@@ -57,12 +59,14 @@ export function App() {
         </ErrorBoundary>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 px-3 pb-3 lg:grid-cols-3">
+      {/* Two columns: mission status beside the run controls, then the
+          validator consensus across the full width — no empty third column. */}
+      <div className="grid grid-cols-1 gap-3 px-3 pb-3 lg:grid-cols-2">
         <ErrorBoundary label="Mission panel">
           <MissionPanel />
-        <div className="mt-3">
+        </ErrorBoundary>
+        <ErrorBoundary label="Run mission">
           <PolicyRunner />
-        </div>
         </ErrorBoundary>
         <ErrorBoundary label="Validator network">
           <ValidatorNetworkPanel />

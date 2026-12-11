@@ -43,13 +43,13 @@ export function ValidatorNetworkPanel() {
 
   return (
     <section
-      aria-label="Konnex validator network"
+      aria-label="Local validator consensus"
       className="flex flex-col rounded-xl border border-line/60 bg-panel p-4 transition-colors duration-200 lg:col-span-2"
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
           <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-          Konnex validator network
+          Local validator consensus (Konnex-aligned)
         </h2>
         {verification ? (
           <span
