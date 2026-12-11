@@ -78,8 +78,10 @@ services:
   # ─── Application ──────────────────────────────────────────────
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      # Repo-root context: the API imports fleet/, validator/, robotics/ and
+      # payments/, and requirements.txt lives at the root.
+      context: .
+      dockerfile: backend/Dockerfile
     # NOTE: gazebo is service_started (not service_healthy) so the backend can
     # boot headless (SIM_MODE=headless) even where the heavy Gazebo image can't
     # run (no GPU/display). The gazebo healthcheck still gates `make sim-up`.
@@ -95,6 +97,9 @@ services:
       - ROS_DOMAIN_ID=42
       - SIM_MODE=${SIM_MODE:-headless}
       - MLFLOW_TRACKING_URI=http://mlflow:5000
+    volumes:
+      # Shared with arq-worker so queued benchmark rows show up in the dashboard.
+      - ./experiments/results:/workspace/experiments/results
     ports:
       - "8000:8000"
     networks: [fleet-net]
@@ -112,8 +117,8 @@ services:
   backend-sim:
     profiles: ["simulation"]
     build:
-      context: ./backend
-      dockerfile: Dockerfile.ros
+      context: .
+      dockerfile: backend/Dockerfile.ros
     depends_on:
       postgres: { condition: service_healthy }
       redis:    { condition: service_healthy }
@@ -130,16 +135,20 @@ services:
     networks: [fleet-net]
 
   arq-worker:
+    # Runs queued jobs (POST /api/v1/jobs/*): benchmarks + policy evaluations.
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     command: python -m backend.workers.arq_worker
     depends_on:
-      - backend
-      - redis
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
     environment:
       - DATABASE_URL=postgresql://fleet:${POSTGRES_PASSWORD:-fleet_dev}@postgres/fleet
       - REDIS_URL=redis://redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+    volumes:
+      - ./experiments/results:/workspace/experiments/results
     networks: [fleet-net]
 
   frontend:

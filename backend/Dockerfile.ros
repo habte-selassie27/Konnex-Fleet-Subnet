@@ -8,7 +8,7 @@
 # that serves the API.
 #
 # Build (after `make sim-build` has produced the gazebo image):
-#   docker build -f backend/Dockerfile.ros -t fleet-backend-ros backend
+#   docker build -f backend/Dockerfile.ros -t fleet-backend-ros .
 # Run:
 #   docker compose --profile simulation up -d gazebo backend-sim
 ARG GAZEBO_IMAGE=autonomousfleetintelligence-gazebo:latest
