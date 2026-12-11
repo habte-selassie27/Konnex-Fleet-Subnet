@@ -232,6 +232,53 @@ class SimRunCaptureRequest(BaseModel):
     per_robot: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class MetricStat(BaseModel):
+    """Mean and sample standard deviation of one metric over ``n`` runs."""
+
+    mean: float
+    std: float
+
+
+class PolicyComparisonRow(BaseModel):
+    """One policy in the benchmark summary, with tests against the baseline.
+
+    p-values come from a two-sided paired Wilcoxon signed-rank test on the
+    per-seed results (identical seeds for every policy), Holm-adjusted across
+    the non-baseline policies for each metric. ``None`` for the baseline itself.
+    """
+
+    policy: str
+    n_runs: int
+    is_baseline: bool
+    success_rate: MetricStat
+    popw_score: MetricStat
+    completion_time_s: MetricStat
+    energy_consumed: MetricStat
+    collision_count: MetricStat
+    p_popw_score: float | None = None
+    p_completion_time_s: float | None = None
+    p_energy_consumed: float | None = None
+    p_collision_count: float | None = None
+
+
+class BenchmarkSummary(BaseModel):
+    """Per-policy summary of the unified FleetEnv benchmark (GET /experiments/summary)."""
+
+    status: str  # COMPLETE | NOT_RUN
+    source: str
+    harness: str = ""
+    scenario: str = ""
+    robot_count: int = 0
+    task_count: int = 0
+    seed_range: list[int] = Field(default_factory=list)
+    baseline: str = ""
+    test: str = ""
+    alpha: float = 0.05
+    git_commit: str = ""
+    ran_at: str = ""
+    rows: list[PolicyComparisonRow] = Field(default_factory=list)
+
+
 class BenchmarkResult(BaseModel):
     """One measured policy row from experiments/results/**/result.json.
 
