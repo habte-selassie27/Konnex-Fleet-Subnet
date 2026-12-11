@@ -28,6 +28,9 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     )
     app = create_app(settings)
     with TestClient(app) as test_client:
+        # The backend boots with no mission (commit 791ca52); robots exist once
+        # a mission is running, so start the default one explicitly.
+        test_client.app.state.fleet.configure()  # type: ignore[attr-defined]
         yield test_client
 
 

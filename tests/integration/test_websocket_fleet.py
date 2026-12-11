@@ -20,6 +20,11 @@ def _make_client() -> TestClient:
     return TestClient(create_app())
 
 
+def _start_mission(client: TestClient) -> None:
+    """The backend boots idle (commit 791ca52); start the default mission."""
+    client.app.state.fleet.configure()  # type: ignore[attr-defined]
+
+
 class TestFleetWebSocket:
     def test_ping_pong(self) -> None:
         with _make_client() as client:
@@ -40,6 +45,7 @@ class TestFleetWebSocket:
 
     def test_streams_robot_and_mission_events(self) -> None:
         with _make_client() as client:
+            _start_mission(client)
             with client.websocket_connect("/ws/fleet?api_key=dev-only-key") as ws:
                 types: set[str] = set()
                 for _ in range(6):
@@ -50,6 +56,7 @@ class TestFleetWebSocket:
 
     def test_robot_state_payload_shape(self) -> None:
         with _make_client() as client:
+            _start_mission(client)
             with client.websocket_connect("/ws/fleet?api_key=dev-only-key") as ws:
                 for _ in range(12):
                     data = json.loads(ws.receive_text())
@@ -65,6 +72,7 @@ class TestFleetWebSocket:
         """Phase 9 upgrade: MISSION_UPDATE carries the real policy name and a
         live provisional PoPW score computed from current mission state."""
         with _make_client() as client:
+            _start_mission(client)
             with client.websocket_connect("/ws/fleet?api_key=dev-only-key") as ws:
                 mission: dict[str, object] | None = None
                 for _ in range(20):
