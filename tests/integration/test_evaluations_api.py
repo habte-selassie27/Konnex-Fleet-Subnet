@@ -93,3 +93,63 @@ class TestEvaluationsAPI:
     def test_missing_artifact_404(self, client: TestClient) -> None:
         response = client.get("/api/v1/evaluations/does-not-exist/artifact")
         assert response.status_code == 404
+
+
+def _sealed_submission(nonce: str = "nonce-0123456789abcdef") -> dict[str, object]:
+    """A submission whose envelope is bound to a genuinely sealed artifact."""
+    import json as _json
+    import time as _time
+
+    from validator.reproducibility.artifact import EvaluationArtifact
+
+    artifact = EvaluationArtifact(
+        policy_id="nearest",
+        policy_hash="policy-hash-abc",
+        scenario_id="warehouse_v1_20tasks",
+        seed=42,
+        env_version="v1.0.0",
+        sim_version="gazebo_harmonic",
+        score_components={"mission_success": 1.0, "safety": 1.0},
+        final_score=92.4,
+        completion_time_s=120.0,
+        collision_count=0,
+        tasks_completed=20,
+        tasks_total=20,
+        energy_consumed=40.0,
+        timestamp=_time.time(),
+    ).seal()
+    return make_payload(
+        artifact_hash=artifact.artifact_hash,
+        artifact=_json.loads(artifact.to_json()),
+        nonce=nonce,
+        timestamp=artifact.timestamp,
+    )
+
+
+class TestEvaluationAntiGaming:
+    def test_sealed_envelope_is_accepted(self, client: TestClient) -> None:
+        response = client.post("/api/v1/evaluations", json=_sealed_submission(), headers=HEADERS)
+        assert response.status_code == 201
+
+    def test_replayed_nonce_is_rejected(self, client: TestClient) -> None:
+        body = _sealed_submission()
+        assert client.post("/api/v1/evaluations", json=body, headers=HEADERS).status_code == 201
+        replay = client.post("/api/v1/evaluations", json=body, headers=HEADERS)
+        assert replay.status_code == 422
+        assert "replay" in replay.json()["detail"]
+
+    def test_tampered_artifact_is_rejected_and_not_stored(self, client: TestClient) -> None:
+        body = _sealed_submission()
+        artifact = dict(body["artifact"])  # type: ignore[call-overload]
+        artifact["tasks_completed"] = 19
+        body["artifact"] = artifact
+        response = client.post("/api/v1/evaluations", json=body, headers=HEADERS)
+        assert response.status_code == 422
+        assert "hash mismatch" in response.json()["detail"]
+        assert client.get("/api/v1/evaluations").json() == []
+
+    def test_envelope_score_must_match_artifact(self, client: TestClient) -> None:
+        body = _sealed_submission()
+        body["final_score"] = 99.9
+        response = client.post("/api/v1/evaluations", json=body, headers=HEADERS)
+        assert response.status_code == 422
