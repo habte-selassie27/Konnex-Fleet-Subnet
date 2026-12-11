@@ -15,9 +15,50 @@ from payments.models import (
     FleetEvent,
     PaymentRequest,
     PaymentStatus,
+    ProviderTransfer,
     ServiceType,
+    SettlementStatus,
 )
 from payments.service import PaymentService, PaymentServiceConfig
+
+
+class _LiveProvider:
+    """Non-mock provider double for the live-mode demo path (no network)."""
+
+    is_mock = False
+    network = "arc-testnet"
+    wallet_id = "test-live-wallet"
+
+    def __init__(self) -> None:
+        self._balance = 1000.0
+        self.transfers: list[float] = []
+
+    def wallet_balance(self) -> float:
+        return self._balance
+
+    def transfer(
+        self,
+        *,
+        to_address: str,  # noqa: ARG002
+        amount_usdc: float,
+        memo: str,  # noqa: ARG002
+    ) -> ProviderTransfer:
+        self.transfers.append(amount_usdc)
+        self._balance -= amount_usdc
+        return ProviderTransfer(
+            tx_hash="0x" + "ab" * 32,
+            status=PaymentStatus.EXECUTED,
+            settlement_status=SettlementStatus.PENDING,
+        )
+
+    def settle(self, tx_hash: str) -> SettlementStatus:  # noqa: ARG002
+        return SettlementStatus.SETTLED
+
+    def get_transaction_status(self, tx_hash: str) -> dict[str, object]:  # noqa: ARG002
+        return {}
+
+    def explorer_url(self, tx_hash: str) -> str:
+        return f"https://explorer.testnet.arc.io/tx/{tx_hash}"
 
 
 @pytest.fixture
@@ -172,6 +213,33 @@ class TestDemoScenario:
         assert run.summary.autonomous_payments == 3
         assert run.summary.arc_transactions == 3
         assert run.summary.receipts == 3
+
+    def test_demo_without_reset_appends_to_existing_ledger(self, service: PaymentService) -> None:
+        intent, decision = service.authorize(_charging_request())
+        assert decision.approved
+        service.execute(intent.id)
+
+        seen: list[float] = []
+        run = service.run_demo_scenario(
+            reset=False, on_transaction=lambda record: seen.append(record.amount_usdc)
+        )
+
+        assert sorted(seen) == [18.0, 62.0, 95.0]
+        assert len(service.list_transactions()) == 4
+        assert run.summary.wallet.spent_today_usdc == pytest.approx(193.0)
+
+    def test_live_provider_refuses_reset_but_settles_without(self) -> None:
+        live = PaymentService(
+            PaymentServiceConfig(destination_address="0x" + "11" * 20),
+            _LiveProvider(),  # type: ignore[arg-type]
+        )
+        with pytest.raises(RuntimeError, match="mock-only"):
+            live.run_demo_scenario(reset=True)
+
+        run = live.run_demo_scenario(reset=False)
+        assert len(run.transactions) == 3
+        assert run.summary.wallet.is_mock is False
+        assert run.summary.usdc_settled == pytest.approx(175.0)
 
     def test_demo_wallet_accounting(self, service: PaymentService) -> None:
         run = service.run_demo_scenario(reset=True)

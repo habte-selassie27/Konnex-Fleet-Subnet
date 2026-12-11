@@ -276,16 +276,29 @@ class PaymentAppState:
         )
 
     async def run_demo(self) -> PaymentDemoResponse:
-        """Run the deterministic demo story.
+        """Run the deterministic demo story and persist what it executed.
 
-        POST /payments/demo is an explicit reset: it clears the persisted
-        ledger (documented in docs/payments.md §API) so every run tells the
-        same clean 3-event / $175 story, then persists the new transactions.
+        Mock mode is an explicit reset: the persisted ledger is cleared so
+        every run tells the same clean 3-event / $175 story.
+        Live mode settles the same 3 payments with real USDC through the
+        configured provider and APPENDS them to the ledger; nothing is cleared
+        (a real wallet is never silently replaced by a mock). Executed
+        transactions are persisted as they complete, so a later failure cannot
+        lose an earlier settled payment.
         """
-        await self._clear_payments()
-        result = await asyncio.to_thread(self._core.run_demo_scenario, reset=True)
-        for record in result.transactions:
-            await self._persist(record)
+        reset = self._core.is_mock
+        if reset:
+            await self._clear_payments()
+        executed: list[TransactionRecord] = []
+        try:
+            result = await asyncio.to_thread(
+                self._core.run_demo_scenario,
+                reset=reset,
+                on_transaction=executed.append,
+            )
+        finally:
+            for record in executed:
+                await self._persist(record)
         return PaymentDemoResponse(
             decisions=[self._serialize_decision(d) for d in result.decisions],
             transactions=[self._serialize_transaction(t) for t in result.transactions],

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 import structlog
@@ -593,7 +594,12 @@ class PaymentService:
 
     # ─── Demo scenario ───────────────────────────────────────────────────
 
-    def run_demo_scenario(self, *, reset: bool = True) -> DemoRun:
+    def run_demo_scenario(
+        self,
+        *,
+        reset: bool = True,
+        on_transaction: Callable[[TransactionRecord], None] | None = None,
+    ) -> DemoRun:
         """Run the deterministic end-to-end demo story.
 
         With `reset=True` (default) the in-memory mock wallet and ledger are
@@ -601,9 +607,14 @@ class PaymentService:
         3 agent decisions, 3 policy approvals, 3 settled USDC payments
         ($175.00 total against the $500 daily budget).
 
-        A live (real USDC) service refuses to run this scenario: resetting a
-        real provider would silently replace it with a mock and misrepresent
-        live money (Law 1).
+        A live (real USDC) service refuses `reset=True`: resetting a real
+        provider would silently replace it with a mock and misrepresent live
+        money (Law 1). Pass `reset=False` to settle the same 3 payments with
+        the live provider and append them to the existing ledger.
+
+        `on_transaction` is called for every executed transaction as soon as it
+        completes, so a caller can persist each payment before a later one
+        fails.
         """
         if reset:
             self._reset_for_demo()
@@ -626,7 +637,10 @@ class PaymentService:
             )
             intent, policy_decision = self.authorize(request)
             if policy_decision.approved:
-                records.append(self.execute(intent.id))
+                record = self.execute(intent.id)
+                records.append(record)
+                if on_transaction is not None:
+                    on_transaction(record)
         return DemoRun(
             decisions=decisions,
             transactions=records,

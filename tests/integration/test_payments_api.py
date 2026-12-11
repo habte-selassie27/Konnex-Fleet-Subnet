@@ -15,9 +15,49 @@ from fastapi.testclient import TestClient
 
 from backend.config import Settings
 from backend.main import create_app
+from payments.models import PaymentStatus, ProviderTransfer, SettlementStatus
 
 API_KEY = "dev-only-key"
 HEADERS = {"X-Fleet-API-Key": API_KEY}
+
+
+class _LiveTestProvider:
+    """Non-mock provider double: exercises the live path without network I/O."""
+
+    is_mock = False
+    network = "arc-testnet"
+    wallet_id = "test-live-wallet"
+
+    def __init__(self) -> None:
+        self._balance = 1000.0
+        self.transfers: list[float] = []
+
+    def wallet_balance(self) -> float:
+        return self._balance
+
+    def transfer(
+        self,
+        *,
+        to_address: str,  # noqa: ARG002
+        amount_usdc: float,
+        memo: str,  # noqa: ARG002
+    ) -> ProviderTransfer:
+        self.transfers.append(amount_usdc)
+        self._balance -= amount_usdc
+        return ProviderTransfer(
+            tx_hash="0x" + "ab" * 32,
+            status=PaymentStatus.EXECUTED,
+            settlement_status=SettlementStatus.PENDING,
+        )
+
+    def settle(self, tx_hash: str) -> SettlementStatus:  # noqa: ARG002
+        return SettlementStatus.SETTLED
+
+    def get_transaction_status(self, tx_hash: str) -> dict[str, object]:  # noqa: ARG002
+        return {}
+
+    def explorer_url(self, tx_hash: str) -> str:
+        return f"https://explorer.testnet.arc.io/tx/{tx_hash}"
 
 
 @pytest.fixture
@@ -263,6 +303,37 @@ class TestPaymentDemoAndWallet:
     def test_demo_requires_api_key(self, client: TestClient) -> None:
         response = client.post("/api/v1/payments/demo")
         assert response.status_code == 401
+
+    def test_live_demo_appends_instead_of_resetting(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Live mode must never clear history or swap the wallet for a mock."""
+        provider = _LiveTestProvider()
+        monkeypatch.setattr(
+            "backend.services.payment_service.create_payment_provider",
+            lambda *_args, **_kwargs: provider,
+        )
+        settings = Settings(
+            database_url=f"sqlite+aiosqlite:///{tmp_path}/live.db",
+            artifact_dir=tmp_path / "artifacts",
+            payment_provider="real",
+            payment_destination_address="0x" + "11" * 20,
+            payment_live_bridge=False,
+        )
+        with TestClient(create_app(settings)) as live_client:
+            first = live_client.post("/api/v1/payments/demo", headers=HEADERS)
+            assert first.status_code == 200, first.text
+            second = live_client.post("/api/v1/payments/demo", headers=HEADERS)
+            assert second.status_code == 200, second.text
+
+            history = live_client.get("/api/v1/payments/transactions").json()
+            assert len(history) == 6  # the second run appended, it did not clear
+            assert all(tx["is_mock"] is False for tx in history)
+            wallet = live_client.get("/api/v1/payments/wallet").json()
+            assert wallet["is_mock"] is False
+            assert wallet["network"] == "arc-testnet"
+            assert wallet["spent_today_usdc"] == 350.0
+        assert provider.transfers == [18.0, 62.0, 95.0, 18.0, 62.0, 95.0]
 
     def test_summary_endpoint(self, client: TestClient) -> None:
         summary = client.get("/api/v1/payments/summary").json()
