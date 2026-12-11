@@ -1,1 +1,1 @@
-"""Anti-gaming checks. Status: STUB (Phase 6)."""
+"""Anti-gaming checks (nonce/freshness, artifact integrity). Status: COMPLETE (Phase 6)."""
