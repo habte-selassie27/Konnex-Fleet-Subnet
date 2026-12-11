@@ -5,13 +5,31 @@ import { BenchmarkTable } from './BenchmarkTable'
 import { api } from '../../services/api'
 import type { BenchmarkResult } from '../../types'
 
-vi.mock('../../services/api', () => ({ api: { listBenchmarks: vi.fn() } }))
+vi.mock('../../services/api', () => ({ api: { listBenchmarks: vi.fn(), getBenchmarkSummary: vi.fn() } }))
 
 const listBenchmarks = vi.mocked(api.listBenchmarks)
+const getBenchmarkSummary = vi.mocked(api.getBenchmarkSummary)
 
 afterEach(cleanup)
 beforeEach(() => {
   listBenchmarks.mockReset()
+  getBenchmarkSummary.mockReset()
+  // The run-history tests below are independent of the policy comparison.
+  getBenchmarkSummary.mockResolvedValue({
+    status: 'NOT_RUN',
+    source: 'fleet_env_unified/result.json',
+    harness: '',
+    scenario: '',
+    robot_count: 0,
+    task_count: 0,
+    seed_range: [],
+    baseline: '',
+    test: '',
+    alpha: 0.05,
+    git_commit: '',
+    ran_at: '',
+    rows: [],
+  })
 })
 
 function row(overrides: Partial<BenchmarkResult> = {}): BenchmarkResult {
@@ -50,7 +68,8 @@ describe('BenchmarkTable', () => {
     expect(screen.getByText('100.0% ± 0.0%')).toBeInTheDocument()
     expect(screen.getByText('1.1 ± 0.9')).toBeInTheDocument()
     expect(screen.getByText('COMPLETE')).toBeInTheDocument()
-    expect(screen.getByText('fleet_env_unified · FleetEnv · 5 robots · 30 runs')).toBeInTheDocument()
+    expect(screen.getByText('fleet_env_unified · FleetEnv · 5 robots')).toBeInTheDocument()
+    expect(screen.getByText('n=30')).toBeInTheDocument()
     expect(screen.getByText('1 measured')).toBeInTheDocument()
   })
 
@@ -93,4 +112,37 @@ describe('BenchmarkTable', () => {
     expect(screen.getAllByText('FleetEnv')).toHaveLength(2)
     expect(screen.getByText(/only comparable within one source/)).toBeInTheDocument()
   })
+
+  it('shows a single run as its value with n=1, never "± 0.0"', async () => {
+    listBenchmarks.mockResolvedValue([
+      row({
+        experiment_id: 'sim-240438',
+        policy: 'nearest',
+        harness: 'sim_mission',
+        n_runs: 1,
+        mean_popw_score: 85.3,
+        std_popw_score: 0,
+        mean_success_rate: 1.0,
+        std_success_rate: 0,
+        mean_collision_count: 4,
+        std_collision_count: 0,
+        source: 'sim-240438',
+      }),
+    ])
+    render(<BenchmarkTable />)
+
+    expect(await screen.findByText('85.3')).toBeInTheDocument()
+    expect(screen.getByText('n=1')).toBeInTheDocument()
+    expect(screen.getByText('100.0%')).toBeInTheDocument()
+    expect(screen.getByText('4.0')).toBeInTheDocument()
+    expect(screen.queryByText(/± 0\.0/)).not.toBeInTheDocument()
+  })
+
+  it('says the policy comparison is NOT RUN when the unified benchmark is missing', async () => {
+    listBenchmarks.mockResolvedValue([row()])
+    render(<BenchmarkTable />)
+
+    expect(await screen.findByText(/Policy comparison NOT RUN/)).toBeInTheDocument()
+  })
 })
+
